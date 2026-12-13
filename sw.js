@@ -1,7 +1,7 @@
 /* 26.2 Rounds service worker. Network first, cache as a fallback.
    Bump VERSION on every release. Never cache-first: the cached copy is
    only used when the network fails, or has had WAIT ms and not answered. */
-const VERSION = '0.1.5';
+const VERSION = '0.1.6';
 const CACHE = 'rounds262-v' + VERSION;
 /* Must match the font link in index.html */
 const FONTS = 'https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap';
@@ -26,8 +26,9 @@ self.addEventListener('install', () => {
 });
 
 self.addEventListener('activate', (event) => {
+  /* Clear this app's old caches only. Other apps on the same github.io address keep theirs. */
   const ready = caches.keys()
-    .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+    .then((keys) => Promise.all(keys.filter((key) => key.indexOf('rounds262-') === 0 && key !== CACHE).map((key) => caches.delete(key))))
     .then(() => self.clients.claim());
   event.waitUntil(ready);
   /* Not waited for, on purpose: page loads must never queue behind the refill */

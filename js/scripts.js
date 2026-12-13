@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.1.5';
+  var VERSION = '0.1.6';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 1;
