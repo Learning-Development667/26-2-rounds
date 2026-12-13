@@ -2,7 +2,7 @@
    The cached copy is only used when the network actually fails.
    Nothing is cached ahead of time. Never cache-first.
    Bump VERSION on every release. */
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const CACHE = 'rounds262-v' + VERSION;
 
 self.addEventListener('install', () => {
@@ -24,13 +24,15 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response && (response.ok || response.type === 'opaque')) {
+        if (response && response.ok) {
           const copy = response.clone();
           caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
         }
         return response;
       })
-      .catch(() => caches.match(request, { ignoreSearch: request.mode === 'navigate' })
+      /* Look only in this app's own cache. Other apps share this address. */
+      .catch(() => caches.open(CACHE)
+        .then((cache) => cache.match(request, { ignoreSearch: request.mode === 'navigate' }))
         .then((hit) => hit || Response.error()))
   );
 });

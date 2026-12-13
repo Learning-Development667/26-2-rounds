@@ -6,10 +6,10 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.2.0';
+  var VERSION = '0.2.1';
   var P = window.PLAN;
   var KEY = 'rounds262';
-  var SCHEMA = 2;
+  var SCHEMA = 3;
 
   /* ================= Helpers ================= */
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -48,14 +48,14 @@
 
   /* ================= Store ================= */
   /* A phone number as typed: digits, spaces, plus, brackets and dashes only */
-  function cleanTel(s) { s = typeof s === 'string' ? s.trim() : ''; return /^[0-9+() -]{3,24}$/.test(s) && /\d{3}/.test(s.replace(/\D/g, '')) ? s : ''; }
-  function telHref(s) { return 'tel:' + s.replace(/[^0-9+]/g, ''); }
+  function cleanTel(s) { s = typeof s === 'string' ? s.trim() : ''; return /^\+?[0-9() -]{3,24}$/.test(s) && s.replace(/\D/g, '').length >= 3 ? s : ''; }
+  /* "+44 (0)161 ..." is a common way to write a UK number. The (0) is not dialled after a country code. */
+  function telHref(s) { return 'tel:' + s.replace(/^\+(\d{1,3})\s*\(0\)/, '+$1').replace(/[^0-9+]/g, '').replace(/^\+440/, '+44'); }
+  function own(o, k) { return typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k); }
   function stopWord(id) { var r = P.stopReasons.filter(function (x) { return x.id === id; })[0]; return r ? r.label : ''; }
   function cancelWord(id) { var r = P.cancelReasons.filter(function (x) { return x.id === id; })[0]; return r ? r.label : ''; }
   /* Calendar weeks that move when a week is repeated: every week not pinned to its dates */
   function movable(c) { return c === Math.floor(c) && c >= 0 && c < P.weeks.length && !P.weeks[c].pin; }
-  /* A repeat needs a movable week, with a movable week before it to run again */
-  function canRepeatAt(c) { var k; if (typeof c !== 'number' || !movable(c)) { return false; } for (k = c - 1; k >= 0; k--) { if (movable(k)) { return true; } } return false; }
   function fresh() {
     return {
       v: SCHEMA,
@@ -64,7 +64,8 @@
       plan: {
         chemo: P.chemo.slice(),
         away: P.away.map(function (a) { return { from: a.from, to: a.to }; }),
-        /* repeats: calendar weeks that run the week before them again. repeatNo: offers turned down. */
+        /* repeats: plan weeks that each run one extra time (a week listed twice runs three times).
+           repeatNo: offers turned down, by calendar week. */
         cancelled: {}, repeats: [], repeatNo: {}, ack: {}
       },
       sessions: {}, tests: {}, diary: [],
@@ -82,15 +83,17 @@
       s[k] = obj(s[k]) ? s[k] : {};
       Object.keys(f[k]).forEach(function (j) {
         var want = f[k][j], got = s[k][j];
-        if (got === undefined || Array.isArray(want) !== Array.isArray(got) || (want !== null && typeof want !== typeof got)) { s[k][j] = want; }
+        if (got === undefined || Array.isArray(want) !== Array.isArray(got) || (want !== null && (got === null || typeof want !== typeof got))) { s[k][j] = want; }
       });
     });
     /* Saved data is checked on the way in, so a damaged or hand-edited copy cannot break a screen */
     s.settings.dumbbells = s.settings.dumbbells.map(function (w) { return numOr(w, 0); }).filter(function (w, i, a) { return w > 0 && w <= 60 && a.indexOf(w) === i; }).sort(function (x, y) { return x - y; });
     s.settings.helpline = cleanTel(s.settings.helpline);
-    s.plan.chemo = s.plan.chemo.filter(function (d, i, a) { return isIso(d) && a.indexOf(d) === i; }).sort();
+    s.plan.chemo = s.plan.chemo.filter(function (d, i, a) { return isIso(d) && d !== P.race && a.indexOf(d) === i; }).sort();
     s.plan.away = s.plan.away.filter(function (r) { return obj(r) && isIso(r.from) && isIso(r.to) && r.from <= r.to; }).map(function (r) { return { from: r.from, to: r.to }; });
-    s.plan.repeats = s.plan.repeats.filter(function (n, i, a) { return canRepeatAt(n) && a.indexOf(n) === i; }).sort(function (x, y) { return x - y; });
+    /* Before version 3 a repeat was stored as a calendar week. Those cannot be carried over safely. */
+    if (!(s.v >= 3)) { s.plan.repeats = []; }
+    s.plan.repeats = s.plan.repeats.filter(function (n) { return typeof n === 'number' && movable(n); }).slice(0, 12).sort(function (x, y) { return x - y; });
     var canc = s.plan.cancelled, why;
     s.plan.cancelled = {};
     Object.keys(canc).forEach(function (k) {
@@ -98,10 +101,13 @@
       why = obj(canc[k]) ? canc[k].reason : '';
       s.plan.cancelled[k] = { reason: P.cancelReasons.some(function (r) { return r.id === why; }) ? why : '' };
     });
+    var ack = s.plan.ack;
+    s.plan.ack = {};
+    Object.keys(ack).forEach(function (k) { if (isIso(k) && ack[k] === true) { s.plan.ack[k] = true; } });
     var no = s.plan.repeatNo;
     s.plan.repeatNo = {};
     Object.keys(no).forEach(function (k) { if (/^\d{1,2}$/.test(k) && no[k] === true) { s.plan.repeatNo[k] = true; } });
-    s.safety = (Array.isArray(s.safety) ? s.safety : []).filter(function (e) { return obj(e) && isIso(e.date); }).slice(-200).map(function (e, i) {
+    s.safety = (Array.isArray(s.safety) ? s.safety : []).filter(function (e) { return obj(e) && isIso(e.date); }).slice(-60).map(function (e, i) {
       return { id: /^s\d+$/.test(e.id) ? e.id : 's' + i + '0' + Date.now(), date: e.date, time: /^\d\d:\d\d$/.test(e.time) ? e.time : '00:00', iso: isIso(e.iso) ? e.iso : null, what: typeof e.what === 'string' ? e.what.slice(0, 80) : '', why: stopWord(e.why) ? e.why : '', note: typeof e.note === 'string' ? e.note.slice(0, 600) : '' };
     });
     s.ui.pretend = isIso(s.ui.pretend) ? s.ui.pretend : null;
@@ -118,11 +124,11 @@
     s.sessions = {};
     Object.keys(sess).forEach(function (k) {
       var L = sess[k];
-      if (!isIso(k) || !obj(L) || !P.sessions[L.kind]) { return; }
+      if (!isIso(k) || !obj(L) || !own(P.sessions, L.kind)) { return; }
       var ex = obj(L.ex) ? L.ex : {};
       L.ex = {};
       Object.keys(ex).forEach(function (id) {
-        if (!P.exercises[id] || !obj(ex[id]) || !Array.isArray(ex[id].sets)) { return; }
+        if (!own(P.exercises, id) || !obj(ex[id]) || !Array.isArray(ex[id].sets)) { return; }
         L.ex[id] = {
           effort: ex[id].effort == null ? null : clamp(Math.round(numOr(ex[id].effort, 1)), 1, 10),
           sets: ex[id].sets.filter(obj).map(function (t) {
@@ -134,7 +140,7 @@
           })
         };
       });
-      L.phase = P.phases[L.phase] ? L.phase : null;
+      L.phase = own(P.phases, L.phase) ? L.phase : null;
       L.week = typeof L.week === 'number' ? L.week : null;
       L.mins = L.mins == null ? null : numOr(L.mins, null);
       L.longNote = typeof L.longNote === 'string' ? L.longNote : '';
@@ -254,21 +260,24 @@
   var LOGGABLE = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, long: 1, easy: 1, travel: 1, race: 1, yoga: 1, chemo: 1 };
 
   /* ----- Repeat a week (6.1) -----
-     Each calendar week shows one plan week. Repeating a week runs the week
-     before it again and pushes the later weeks back. Pinned weeks (test
-     week, the away week, race week) stay on their dates, so the last
-     movable week drops out: the taper goes first. Race day never moves. */
+     Each calendar week shows one plan week. A repeated plan week runs twice
+     in a row and the weeks after it move back. Pinned weeks (test week, the
+     away week, race week) stay on their dates, so the last movable week
+     drops out: the taper goes first. Race day never moves.
+     Returns the plan week for each calendar week; .again marks the calendar
+     weeks that are a repeat of the one before. */
   var seqCache = { key: null, seq: null };
   function buildSeq(repeats) {
     var slots = [], seq = [], out = [], i;
-    for (i = 0; i < P.weeks.length; i++) { out.push(i); if (movable(i)) { slots.push(i); seq.push(i); } }
-    repeats.slice().sort(function (a, b) { return a - b; }).forEach(function (c) {
-      var pos = slots.indexOf(c);
-      if (pos < 1) { return; }
-      seq.splice(pos, 0, seq[pos - 1]);
-      seq.pop();
-    });
-    slots.forEach(function (c, k) { out[c] = seq[k]; });
+    out.again = {};
+    for (i = 0; i < P.weeks.length; i++) {
+      out.push(i);
+      if (movable(i)) {
+        slots.push(i); seq.push(i);
+        repeats.forEach(function (w) { if (w === i) { seq.push(i); } });
+      }
+    }
+    slots.forEach(function (c, k) { out[c] = seq[k]; if (k > 0 && seq[k] === seq[k - 1]) { out.again[c] = true; } });
     return out;
   }
   function planSeq() {
@@ -294,26 +303,30 @@
     return n;
   }
   /* Offer to repeat this week or last week once three or more of its sessions are lost */
+  /* The older week is offered first: accepting it changes what this week holds. */
   function repeatOffer() {
-    var cw = calWeekOf(today()), out = null;
-    [cw, cw - 1].some(function (c) {
+    var cw = calWeekOf(today()), seq = planSeq(), out = null;
+    [cw - 1, cw].some(function (c) {
       var slot = movable(c) ? nextSlot(c) : null, n;
-      if (slot == null || slot < cw || state.plan.repeatNo[c] || state.plan.repeats.indexOf(slot) >= 0) { return false; }
+      /* Not if there is nowhere to put it, it was turned down, or that week already runs again next */
+      if (slot == null || slot < cw || state.plan.repeatNo[c] || seq[slot] === seq[c]) { return false; }
       n = lostCount(c);
       if (n < 3) { return false; }
-      out = { c: c, slot: slot, lost: n, week: P.weeks[planWeekFor(c)].n };
+      out = { c: c, slot: slot, lost: n, w: seq[c], week: P.weeks[seq[c]].n };
       return true;
     });
     return out;
   }
-  /* What repeating into a calendar week would change, in plain words */
-  function repeatPreview(slot) {
-    var a = planSeq(), b = buildSeq(state.plan.repeats.concat([slot])), rows = [], left = b.slice(), drop = [], c;
+  /* What running a plan week again would change, in plain words */
+  function repeatPreview(w) {
+    var a = planSeq(), b = buildSeq(state.plan.repeats.concat([w])), rows = [], drop = [], lostCopy = null, c;
     for (c = 0; c < a.length; c++) {
-      if (a[c] !== b[c]) { rows.push({ c: c, was: a[c], now: b[c] }); }
+      if (a[c] !== b[c]) { rows.push({ c: c, was: a[c], now: b[c], again: !!b.again[c] }); }
     }
-    a.forEach(function (w) { var k = left.indexOf(w); if (k >= 0) { left.splice(k, 1); } else { drop.push(w); } });
-    return { rows: rows, drop: drop, again: b[slot] };
+    a.forEach(function (x) { if (b.indexOf(x) < 0 && drop.indexOf(x) < 0) { drop.push(x); } });
+    /* Nothing left the plan altogether: the week at the end was itself a repeat, and that repeat goes */
+    if (!drop.length && rows.length) { lostCopy = rows[rows.length - 1].was; }
+    return { rows: rows, drop: drop, lostCopy: lostCopy };
   }
 
   function isChemo(iso) { return state.plan.chemo.indexOf(iso) >= 0; }
@@ -329,7 +342,7 @@
     var cal = Math.floor(off / 7), W = P.weeks[planWeekFor(cal)];
     var tpl = P.template[d], ov = W.days && W.days[d];
     p.week = W.n; p.phase = W.phase; p.weekNote = W.note || '';
-    if (state.plan.repeats.indexOf(cal) >= 0) { p.repeat = true; }
+    if (planSeq().again[cal]) { p.repeat = true; }
     p.kind = ov ? ov.kind : tpl.kind;
     p.when = TRAIN[p.kind] || p.kind === 'yoga' ? tpl.when : '';
     p.optional = !!tpl.optional && p.kind === 'yoga';
@@ -387,7 +400,7 @@
     if (p.kind === 'test') { return testSaved(p.test) ? 'done' : (state.tests[p.test] ? 'progress' : (p.iso < today() ? 'missed' : 'planned')); }
     if (log && log.status === 'done') { return 'done'; }
     if (log && log.status === 'stopped') { return 'stopped'; }
-    if (log && log.status === 'progress') { return 'progress'; }
+    if (log && log.status === 'progress' && (p.iso >= today() || logHasContent(log))) { return 'progress'; }
     if (p.kind === 'rest' || p.kind === 'off' || p.kind === 'before' || p.kind === 'after') { return 'rest'; }
     if (p.kind === 'yoga') { return 'optional'; }
     return p.iso < today() ? 'missed' : 'planned';
@@ -524,7 +537,7 @@
     var si = startInfo(exId, iso), sk = si ? si.kg : null, ls = last ? (last[i || 0] || last[last.length - 1]) : null;
     var lk = ls && ls.kg != null ? ls.kg : null;
     if (lk == null) { return sk; }
-    return sk != null && si.date > last.iso && sk > lk ? sk : lk;
+    return sk != null && si.date >= last.iso && sk > lk ? sk : lk;
   }
   /* 6.2 Ready to go up: the top of the rep range on every set, at the same
      weight, at effort 7 or under, in the last two sessions that had this lift. */
@@ -535,13 +548,13 @@
       S = state.sessions[keys[i]]; e = S.ex && S.ex[b.id];
       if (!e || !e.sets.some(function (s) { return s.done; })) { continue; }
       bl = specOf(S).blocks.filter(function (x) { return x.id === b.id; })[0];
-      found.push({ e: e, hi: bl ? bl.hi : b.hi, effort: e.effort != null ? e.effort : S.effort });
+      found.push({ e: e, hi: bl ? bl.hi : b.hi, n: bl ? bl.sets : b.sets, effort: e.effort != null ? e.effort : S.effort });
     }
     if (found.length < 2) { return null; }
     var kg = found[0].e.sets[0].kg;
     if (kg == null) { return null; }
     var ok = found.every(function (f) {
-      return f.effort != null && f.effort <= 7 && f.e.sets.every(function (s) { return s.done && s.kg === kg && s.r >= f.hi; });
+      return f.effort != null && f.effort <= 7 && f.e.sets.length >= f.n && f.e.sets.every(function (s) { return s.done && s.kg === kg && s.r >= f.hi; });
     });
     if (!ok) { return null; }
     var cap = P.exercises[b.id].maxKg || null;
@@ -642,6 +655,7 @@
       spec.blocks.forEach(function (b) {
         var bits = [], l, kg;
         if (b.t === 'push') {
+          if (!wks.some(function (w) { return w.long; })) { return; }
           item('Long push', 'tick when done', d, wks.filter(function (w) { return w.long; }).map(function (w) { return 'Week ' + w.n + ': ' + w.long + ' min'; }).join('. ') + '. ' + P.text.long);
           return;
         }
@@ -688,7 +702,37 @@
     var el = (tool && $('#tool-live')) || $('#live');
     el.textContent = '';
     clearTimeout(sayTimer);
-    sayTimer = setTimeout(function () { el.textContent = text; }, 60);
+    sayTimer = setTimeout(function () {
+      /* The tool this was aimed at may have closed in the meantime */
+      if (!el.isConnected) { el = (tool && $('#tool-live')) || $('#live'); }
+      el.textContent = text;
+    }, 60);
+  }
+  /* A message has to be seen as well as heard. Bring it on screen where it sits, and if
+     the focus has ended up off screen, put the focus on the message itself. */
+  function inView(el) {
+    var r = el.getBoundingClientRect(), foot = $('#main .sticky-foot');
+    return r.top >= 0 && r.bottom <= window.innerHeight - (foot ? foot.offsetHeight : 0) + 1;
+  }
+  function settle() {
+    var n = $('#main [data-msg]'), a = document.activeElement;
+    if (!n || tool) { return; }
+    if (!inView(n)) { n.scrollIntoView({ block: 'nearest' }); }
+    if (a && a !== document.body && $('#main').contains(a)) {
+      if (inView(a)) { return; }
+      /* Keep the focus where it is if the message and the control both fit on screen */
+      a.scrollIntoView({ block: 'nearest' });
+      if (inView(n)) { return; }
+      n.scrollIntoView({ block: 'nearest' });
+    }
+    n.focus({ preventScroll: true });
+    /* It is read out when it takes the focus, so it does not need saying twice */
+    clearTimeout(sayTimer);
+  }
+  /* The Save bar sticks to the bottom of the screen. Keep whatever has the focus clear of it. */
+  function footPad() {
+    var f = $('#main .sticky-foot');
+    document.documentElement.style.scrollPaddingBottom = f ? (f.offsetHeight + 12) + 'px' : '';
   }
   function flash(r, text, kind, icon) { T.msg = { r: r, text: text, kind: kind || '', icon: icon || '' }; say(text); }
   function buzz(pattern) { if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch (e) { /* not allowed, fine */ } } }
@@ -816,6 +860,8 @@
       '<circle class="fg" cx="48" cy="48" r="' + r + '" fill="none" stroke-width="10" stroke-linecap="round" stroke-dasharray="' + c.toFixed(1) + '" stroke-dashoffset="' + c.toFixed(1) + '" data-to="' + (c * (1 - frac)).toFixed(1) + '"/>' +
       '</svg><span class="ring-n" aria-hidden="true">' + done + '/' + of + '</span></div>';
   }
+  /* A message about what just happened */
+  function mnote(kind, html, icon) { return note(kind, html, icon).replace('<div class="note ', '<div data-msg tabindex="-1" class="note '); }
   function note(kind, html, icon) {
     return '<div class="note ' + kind + '">' + ic(icon || (kind === 'ok' ? 'tick' : 'info'), 20) + '<div class="grow">' + html + '</div></div>';
   }
@@ -829,7 +875,7 @@
     tool = o;
     host.innerHTML = '<div class="tool-in" role="dialog" aria-modal="true" aria-labelledby="tool-t">' +
       '<div class="tool-top"><h2 id="tool-t" tabindex="-1">' + esc(o.title) + '</h2>' +
-      '<button class="tool-x" data-act="tool-x" aria-label="Close without saving">' + ic('x', 26) + '</button></div>' +
+      '<button class="tool-x" data-act="tool-x" aria-label="' + esc(o.xLabel || 'Close without saving') + '">' + ic('x', 26) + '</button></div>' +
       '<div class="tool-body">' + o.body + '</div>' +
       '<p class="tool-hint" id="tool-hint" role="status"></p><div class="vh" id="tool-live" aria-live="polite"></div>' +
       '<button class="btn ok" data-act="tool-ok">' + esc(o.okLabel || 'OK') + '</button></div>';
@@ -856,8 +902,11 @@
       var exId = /(?:^|\|)ex=([^|]+)/.exec(t.openerKey || ''), hd = $('#main h2');
       if (!(exId && focusKey('act=ex|ex=' + exId[1])) && hd) { hd.focus({ preventScroll: true }); }
     }
+    if (T.msg) { settle(); }
   }
   function toolHint(text) { var h = $('#tool-hint'); if (h) { h.textContent = text; } }
+  /* X normally closes the tool. A tool opened from the safety card steps back to the card. */
+  function toolX() { if (tool && tool.onX) { tool.onX(); } else { closeTool(); } }
   function toolOk() { if (tool && (!tool.onOk || tool.onOk() !== false)) { closeTool(); } }
 
   /* Big keypad. Cue word shows until the first digit and comes back if all are deleted. */
@@ -949,30 +998,36 @@
       onOk: function () { o.onOk($('#tx').value.trim()); }
     });
   }
+  function badField(el, why) {
+    $$('#tool [aria-invalid]').forEach(function (x) { x.removeAttribute('aria-invalid'); });
+    el.setAttribute('aria-invalid', 'true');
+    shudder(el); toolHint(why);
+    return false;
+  }
   function openDate(o) {
     openTool({
       title: o.title,
-      body: '<label for="dt">' + esc(o.label || 'Date') + '</label><input id="dt" data-first type="date" value="' + esc(o.value || '') + '"' + (o.min ? ' min="' + o.min + '"' : '') + (o.max ? ' max="' + o.max + '"' : '') + '>',
+      body: '<label for="dt">' + esc(o.label || 'Date') + '</label><input id="dt" data-first type="date" aria-describedby="tool-hint" value="' + esc(o.value || '') + '"' + (o.min ? ' min="' + o.min + '"' : '') + (o.max ? ' max="' + o.max + '"' : '') + '>',
       onOk: function () {
         var v = $('#dt').value;
-        if (!isIso(v) || (o.min && v < o.min) || (o.max && v > o.max)) { shudder($('#dt')); toolHint('Pick a date' + (o.min && o.max ? ' between ' + fmtDay(o.min) + ' and ' + fmtDay(o.max) : '') + '.'); return false; }
+        if (!isIso(v) || (o.min && v < o.min) || (o.max && v > o.max)) { return badField($('#dt'), 'Pick a date' + (o.min && o.max ? ' between ' + fmtDay(o.min) + ' and ' + fmtDay(o.max) : '') + '.'); }
         /* The caller can refuse a date by returning a reason */
         var why = o.onOk(v);
-        if (typeof why === 'string') { shudder($('#dt')); toolHint(why); return false; }
+        if (typeof why === 'string') { return badField($('#dt'), why); }
       }
     });
   }
   /* Two dates, for a stretch of days away */
   function openRange(o) {
     function field(id, label, value, first) {
-      return '<label for="' + id + '">' + label + '</label><input id="' + id + '"' + (first ? ' data-first' : '') + ' type="date" value="' + esc(value || '') + '" min="' + o.min + '" max="' + o.max + '">';
+      return '<label for="' + id + '">' + label + '</label><input id="' + id + '"' + (first ? ' data-first' : '') + ' type="date" aria-describedby="tool-hint" value="' + esc(value || '') + '" min="' + o.min + '" max="' + o.max + '">';
     }
     openTool({
       title: o.title,
       body: field('dt', 'First day away', o.from, true) + field('dt2', 'Last day away', o.to, false),
       onOk: function () {
         var a = $('#dt').value, b = $('#dt2').value;
-        function bad(el, why) { shudder(el); toolHint(why); return false; }
+        var bad = badField;
         if (!isIso(a) || a < o.min || a > o.max) { return bad($('#dt'), 'Pick the first day, between ' + fmtDay(o.min) + ' and ' + fmtDay(o.max) + '.'); }
         if (!isIso(b) || b < o.min || b > o.max) { return bad($('#dt2'), 'Pick the last day, between ' + fmtDay(o.min) + ' and ' + fmtDay(o.max) + '.'); }
         if (b < a) { return bad($('#dt2'), 'The last day is before the first day.'); }
@@ -985,12 +1040,14 @@
   function openTel(o) {
     openTool({
       title: 'Chemo helpline',
-      body: '<label for="tl">Helpline number</label><input id="tl" data-first type="tel" inputmode="tel" autocomplete="off" maxlength="24" value="' + esc(state.settings.helpline) + '">' +
+      xLabel: o && o.onX ? 'Back to the safety card without saving' : '',
+      onX: o && o.onX,
+      body: '<label for="tl">Helpline number</label><input id="tl" data-first type="tel" inputmode="tel" autocomplete="off" aria-describedby="tool-hint" maxlength="24" value="' + esc(state.settings.helpline) + '">' +
         '<p class="tag">' + ic('lock', 16) + 'Stored on this device only. Leave it empty to remove the number.</p>',
       onKey: function (e) { if (e.key === 'Enter' && e.target.id === 'tl') { toolOk(); return true; } return false; },
       onOk: function () {
         var raw = $('#tl').value.trim(), v = cleanTel(raw);
-        if (raw && !v) { shudder($('#tl')); toolHint('Use digits and spaces only, like 0161 496 0000.'); return false; }
+        if (raw && !v) { return badField($('#tl'), 'Use digits and spaces only, like 0161 496 0000.'); }
         state.settings.helpline = v; save();
         return o && o.onOk ? o.onOk(v) : undefined;
       }
@@ -1025,6 +1082,7 @@
     }
     openTool({
       title: o.title,
+      xLabel: 'Close',
       body: '<div class="tm-d" id="tm-d" role="timer" aria-live="off">0:00</div><p class="tm-sub" id="tm-sub"></p>' +
         '<button class="btn tm-go" id="tm-go" data-act="tm-go" data-first>Start</button>' +
         '<div class="btn-row"><button class="btn quiet slim" data-act="tm-reset">Reset</button>' +
@@ -1062,7 +1120,10 @@
     var any = false;
     Object.keys(tm || {}).forEach(function (k) {
       var s = tm[k];
-      if (s && typeof s === 'object' && typeof s.t0 === 'number') { s.acc = (typeof s.acc === 'number' ? s.acc : 0) + Math.max(0, (Date.now() - s.t0) / 1000); s.t0 = null; any = true; }
+      if (!s || typeof s !== 'object' || typeof s.t0 !== 'number') { return; }
+      /* The round timer stops its own clock. A start time still in its slot is left over from a crash, not time worked. */
+      if (k === 'bag') { s.t0 = null; return; }
+      s.acc = (typeof s.acc === 'number' ? s.acc : 0) + Math.max(0, (Date.now() - s.t0) / 1000); s.t0 = null; any = true;
     });
     return any;
   }
@@ -1073,10 +1134,13 @@
     if (route.name === 'test' && pauseSlots(testRec(route.id).timers)) { any = true; setTest(route.id, function () {}); }
     return any;
   }
+  var safetyPaused = false;
   function openSafety(paused) {
     var tel = state.settings.helpline, S = P.safety;
+    safetyPaused = !!paused;
     openTool({
       title: S.title,
+      xLabel: 'Close',
       okLabel: 'Stop and log it',
       body: '<div class="safety">' + (paused ? '<p class="status st-chemo">' + ic('pause', 16) + 'Timer paused</p>' : '') +
         S.items.map(function (it) { return '<p><strong>' + esc(it.lead) + '</strong> ' + esc(it.text) + '</p>'; }).join('') +
@@ -1090,10 +1154,31 @@
     });
     if (paused) { say('Timer paused.'); }
   }
+  /* Stopping early keeps what the clocks had counted: rounds finished, and time pushed, held or stretched */
+  function bankTimers(L) {
+    var tm = L.timers || {}, bg = bagState(L), e = L.ex && L.ex['bag-rounds'], n;
+    if (bg && Array.isArray(bg.done)) {
+      n = bg.done.filter(function (x, i, a) { return x === Math.round(x) && x >= 1 && x <= 20 && a.indexOf(x) === i; }).length;
+      if (n && e && e.sets[0] && !e.sets[0].done) { e.sets[0].r = n; e.sets[0].done = true; }
+    }
+    delete tm.bag;
+    ['push', 'yoga'].forEach(function (k) {
+      var sl = tm[k];
+      if (sl && sl.acc >= 1 && L[k] && !L[k].secs) { L[k].secs = Math.round(sl.acc); }
+      delete tm[k];
+    });
+    Object.keys(tm).forEach(function (k) {
+      var m = /^(.+):(\d+)$/.exec(k), sl = tm[k], st = m && L.ex && L.ex[m[1]] && L.ex[m[1]].sets[+m[2]];
+      if (st && sl && sl.acc >= 1 && !st.done && st.s != null) { st.s = Math.round(sl.acc); st.done = true; }
+      if (m) { delete tm[k]; }
+    });
+  }
   function openStop() {
     var why = '';
     openTool({
       title: 'Stopped early',
+      xLabel: 'Back to the safety card without logging',
+      onX: function () { openSafety(safetyPaused); },
       okLabel: 'Log it',
       body: '<p class="field-l" id="st-l">What stopped you? <small>Optional</small></p><div class="chips" role="group" aria-labelledby="st-l">' +
         P.stopReasons.map(function (r) { return '<button class="chip" data-act="stop-why" data-v="' + r.id + '" aria-pressed="false">' + esc(r.label) + '</button>'; }).join('') + '</div>' +
@@ -1110,7 +1195,10 @@
     var entry = { id: 's' + Date.now(), date: today(), time: timeNow(), iso: null, what: '', why: why, note: text }, L;
     if (route.name === 'session') {
       L = logFor(route.iso);
-      L.status = 'stopped'; L.stop = { why: why, note: text }; L.stoppedAt = Date.now();
+      bankTimers(L);
+      /* A session that was already saved stays saved */
+      if (L.status !== 'done') { L.status = 'stopped'; L.stoppedAt = Date.now(); }
+      L.stop = { why: why, note: text };
       commit(route.iso);
       entry.iso = route.iso; entry.what = specOf(L).title;
       state.ui.focus = route.iso <= today() ? route.iso : today(); state.ui.focusOn = today();
@@ -1119,6 +1207,7 @@
       entry.what = testDef(route.id).name;
     }
     state.safety.push(entry);
+    if (state.safety.length > 60) { state.safety = state.safety.slice(-60); }
     state.ui.region = 'feel';
     save();
     flash('feel', 'Stopped and logged. Rest now. Log how you feel when you are ready.', 'ok', 'tick');
@@ -1168,7 +1257,7 @@
       var box = $('#rnd'), s = seg(), run = !!st.t0, r, nx;
       if (!box) { return; }
       if (st.end || !s) { paintEnd(); return; }
-      box.hidden = false; $('#rnd-end').hidden = true; $('#rnd-ctl').hidden = false;
+      box.hidden = false; $('#rnd-end').hidden = true; $('#rnd-ctl').hidden = false; $('#rnd-more').hidden = false;
       box.dataset.seg = s.k;
       box.classList.toggle('paused', !run && !pristine());
       if (s.k === 'work') {
@@ -1191,18 +1280,20 @@
       paintTime();
     }
     function paintTime() {
-      var s = seg(), left, cue = $('#rnd-cue'), text;
+      var s = seg(), left, cue = $('#rnd-cue'), text, warn = false;
       if (!s || st.end || !cue) { return; }
       left = Math.max(0, s.secs - el());
       $('#rnd-time').textContent = clock(Math.ceil(left));
       if (!st.t0 && !pristine()) { text = ic('pause', 20) + 'Paused'; }
-      else if (s.k !== 'ready' && s.secs > RT.warn + 5 && left <= RT.warn) { text = ic('bell', 20) + (s.k === 'work' ? RT.warn + ' seconds left' : 'Round ' + (s.n + 1) + ' in ' + RT.warn + ' seconds'); }
+      else if (s.k !== 'ready' && s.secs > RT.warn + 5 && left <= RT.warn) { warn = true; text = ic('bell', 20) + (s.k === 'work' ? RT.warn + ' seconds left' : 'Round ' + (s.n + 1) + ' in ' + RT.warn + ' seconds'); }
+      /* The bell is over in a moment, so the change stays written up for the first few seconds */
+      else if (st.t0 && s.k !== 'ready' && s.secs - left < 5) { text = ic('bell', 20) + (s.k === 'work' ? 'Round ' + s.n + ': go' : 'Rest'); }
       else { text = ''; }
-      if (cue.dataset.t !== text) { cue.dataset.t = text; cue.innerHTML = text; $('#rnd').classList.toggle('warn', text !== '' && !!st.t0); }
+      if (cue.dataset.t !== text) { cue.dataset.t = text; cue.innerHTML = text; $('#rnd').classList.toggle('warn', warn && !!st.t0); }
     }
     function paintEnd() {
       var nDone = st.done.length, all = nDone >= cfg.rounds;
-      $('#rnd').hidden = true; $('#rnd-ctl').hidden = true;
+      $('#rnd').hidden = true; $('#rnd-ctl').hidden = true; $('#rnd-more').hidden = true;
       var e = $('#rnd-end');
       e.hidden = false;
       e.innerHTML = '<p class="rnd-phase">' + ic('bell', 22) + (all ? 'Final bell' : 'Ended early') + '</p>' +
@@ -1231,7 +1322,7 @@
       tick(false);
       if (sound) { bell(3); buzz([300, 150, 300, 150, 600]); }
       put(); paintEnd();
-      say('Rounds done: ' + st.done.length + '. ' + (st.done.length ? P.text.endRounds : ''));
+      /* The summary takes the focus, so it is read from there */
       var sum = $('#rnd-sum'); if (sum) { sum.tabIndex = -1; sum.focus({ preventScroll: true }); }
     }
     function step() {
@@ -1262,15 +1353,17 @@
     function hidden() { if (document.hidden) { pause('Paused while the app was hidden.'); } }
     openTool({
       title: cfg.shadow ? 'Shadow boxing rounds' : 'Bag of Cancer rounds',
+      xLabel: 'Close',
       okLabel: 'End early',
       body: '<div class="rnd" id="rnd" data-seg="ready"><p class="rnd-phase" id="rnd-phase"></p><p class="rnd-theme" id="rnd-theme"></p><p class="rnd-what" id="rnd-what"></p>' +
         '<div class="rnd-time" id="rnd-time" role="timer" aria-live="off">0:00</div><p class="rnd-cue" id="rnd-cue" data-t=""></p></div>' +
         '<div class="rnd rnd-end" id="rnd-end" data-seg="end" hidden></div>' +
-        '<div class="rnd-ctl" id="rnd-ctl"><button class="btn tm-go" id="rnd-go" data-act="rt-go" data-first>Start</button>' +
-        '<button class="btn quiet" id="rnd-skip" data-act="rt-skip">Skip</button>' +
+        '<div class="rnd-ctl" id="rnd-ctl"><button class="btn tm-go" id="rnd-go" data-act="rt-go" data-first>Start</button></div>' +
+        safetyBtn() +
+        '<div class="rnd-ctl" id="rnd-more"><button class="btn quiet" id="rnd-skip" data-act="rt-skip">Skip</button>' +
         '<button class="switch" role="switch" data-act="rt-sound" id="rnd-sound" aria-checked="' + !!state.settings.sound + '"><span class="sl">Bell sound<small>The screen shows every change as well.</small></span><span class="so">' + (state.settings.sound ? 'On' : 'Off') + '</span><span class="sw"></span></button>' +
         (navigator.wakeLock ? '' : '<p class="muted small">This phone may dim its screen. Tap the screen now and then to keep it awake.</p>') +
-        safetyBtn() + '</div>',
+        '</div>',
       onMount: function () { document.addEventListener('visibilitychange', hidden); paintSeg(); },
       onClose: function () {
         document.removeEventListener('visibilitychange', hidden);
@@ -1323,7 +1416,7 @@
           if (st.t0) { st.acc = el(); st.t0 = null; }
           st.end = true;
           tick(false); put(); paintEnd();
-          say('Ended early. Rounds done: ' + nDone + '.');
+          say('Ended early.');
           var sum = $('#rnd-sum'); if (sum) { sum.tabIndex = -1; sum.focus({ preventScroll: true }); }
           return false;
         }
@@ -1582,7 +1675,7 @@
   function regionSession() {
     var iso = state.ui.focus, t = today(), p = dayPlan(iso), st = dayStatus(p), log = state.sessions[iso];
     var isT = iso === t, future = iso > t, h = '', body = '', btn = '';
-    if (T.msg && T.msg.r === 'session') { h += note(T.msg.kind || 'ok', esc(T.msg.text)); }
+    if (T.msg && T.msg.r === 'session') { h += mnote(T.msg.kind || 'ok', esc(T.msg.text)); }
     var offer = repeatOffer();
     if (offer) { h += offerHtml(offer); }
     var near = state.plan.chemo.filter(function (c) { var g = diffDays(P.race, c); return g >= 0 && g <= 7 && !state.plan.ack[c] && c >= t; });
@@ -1591,7 +1684,9 @@
       nearNote = '<div class="note warn">' + ic('info', 20) + '<div class="grow">' + esc(P.text.chemoNearRace) + ' <span class="small">(' + near.map(fmtDay).join(', ') + ')</span></div><button class="btn slim ghost" data-act="ack-chemo">Got it</button></div>';
     }
     var spec = LOGGABLE[p.kind] && p.kind !== 'chemo' ? (log ? specOf(log) : specFor(p.kind, p.phase, p.mins, p.easy)) : null;
-    var eyebrow = (isT ? 'Today' : fmtDay(iso)) + (p.week != null ? ' · Week ' + p.week + (p.repeat ? ', again' : '') : '');
+    /* A logged day shows the week and the minutes it was logged with, even if the plan has moved since */
+    var wkN = log && log.week != null ? log.week : p.week, mins = log && log.mins ? log.mins : p.mins;
+    var eyebrow = (isT ? 'Today' : fmtDay(iso)) + (wkN != null ? ' · Week ' + wkN + (p.repeat && wkN === p.week ? ', again' : '') : '');
     var meta = p.when;
 
     if (p.kind === 'before') {
@@ -1604,8 +1699,9 @@
       body = '<p>Weight, arms, press-ups, five 10-rep weights, plank, band push stroke and one bag round. Your starting weights come from this.</p>';
       btn = future ? '' : '<a class="btn" href="#/test/' + p.test + '">' + ic('clip') + (testSaved(p.test) ? 'Open the results' : state.tests[p.test] ? 'Carry on with the test' : 'Start the test') + '</a>';
     } else if (p.kind === 'chemo') {
-      body = '<p>' + esc(P.text.chemo) + '</p>' + (log && log.status === 'done' ? '<p class="status st-done">' + ic('tick', 16) + 'Yoga logged</p>' : '');
-      btn = future && !log ? '' : '<a class="btn ghost" href="#/session/' + iso + '">' + ic('leaf') + (log ? 'Open the yoga log' : 'Start 20 min yoga') + '</a>';
+      var yg = !log || log.kind === 'yoga';
+      body = '<p>' + esc(P.text.chemo) + '</p>' + (log && log.status === 'done' ? '<p class="status st-done">' + ic('tick', 16) + (yg ? 'Yoga logged' : 'Session logged') + '</p>' : '');
+      btn = future && !log ? '' : '<a class="btn ghost" href="#/session/' + iso + '">' + ic(yg ? 'leaf' : KIND_ICON[log.kind]) + (log ? (yg ? 'Open the yoga log' : 'Open the log') : 'Start 20 min yoga') + '</a>';
     } else if (p.kind === 'rest' || p.kind === 'off') {
       body = '<p>' + esc(p.kind === 'off' ? p.note : 'Rest day. Nothing planned.') + '</p>' + (p.weekNote ? '<p class="muted">' + esc(p.weekNote) + '</p>' : '');
     } else {
@@ -1613,9 +1709,9 @@
       if (p.kind === 'race') { body += '<p>Race day. 26.2 miles, sharing the push with Steve.</p>'; }
       if (spec && spec.guide) { body += '<p><strong>' + esc(spec.guide) + '</strong></p>'; }
       if (p.kind === 'long' || p.kind === 'easy') {
-        body += '<p><strong>' + p.mins + ' min.</strong> ' + esc(P.text.long) + '</p>';
-        if (p.longNote) { body += '<p>' + esc(p.longNote) + '</p>'; }
-        if (p.kind === 'long' && p.week >= P.text.fuelFromWeek) { body += '<p>' + esc(P.text.fuel) + '</p>'; }
+        body += '<p><strong>' + esc(mins) + ' min.</strong> ' + esc(P.text.long) + '</p>';
+        if (log ? log.longNote : p.longNote) { body += '<p>' + esc(log ? log.longNote : p.longNote) + '</p>'; }
+        if (p.kind === 'long' && wkN >= P.text.fuelFromWeek) { body += '<p>' + esc(P.text.fuel) + '</p>'; }
       }
       if (spec && spec.line) { body += '<p>' + esc(spec.line) + '</p>'; }
       if (spec && spec.note) { body += '<p>' + esc(spec.note) + '</p>'; }
@@ -1641,12 +1737,17 @@
     if (!testSaved('start') && p.kind !== 'test' && p.kind !== 'before' && iso >= P.start) {
       h += '<a class="link-btn" href="#/test/start">' + ic('clip', 20) + 'The Start Line test is not saved yet</a>';
     }
+    /* A retest whose day has come stays within reach for two weeks, even if its day became a chemo day */
+    P.tests.forEach(function (x) {
+      if (x.id === 'start' || testSaved(x.id) || t < x.dates[0] || t > addDays(x.dates[0], 14) || (p.kind === 'test' && p.test === x.id)) { return; }
+      h += '<a class="link-btn" href="#/test/' + x.id + '">' + ic('clip', 20) + esc(x.name) + ' is not saved yet</a>';
+    });
     return h;
   }
 
   function regionFeel() {
     var d = state.ui.draft, t = today(), h = '';
-    if (T.msg && T.msg.r === 'feel') { h += note(T.msg.kind || 'ok', esc(T.msg.text), T.msg.icon || (T.msg.kind === 'warn' ? 'info' : 'lock')); }
+    if (T.msg && T.msg.r === 'feel') { h += mnote(T.msg.kind || 'ok', esc(T.msg.text), T.msg.icon || (T.msg.kind === 'warn' ? 'info' : 'lock')); }
     h += '<div><p class="field-l" id="fl-feel">How do you feel right now?</p><div class="faces" role="group" aria-labelledby="fl-feel">' + FEEL.map(function (w, i) {
       return '<button class="face" data-act="feel" data-v="' + (i + 1) + '" aria-pressed="' + (d.feeling === i + 1) + '">' + face(i + 1) + '<span>' + w + '</span></button>';
     }).join('') + '</div></div>';
@@ -1714,21 +1815,22 @@
   function offerHtml(o) {
     var h = '<div class="note offer" id="offer">' + ic('repeat', 20) + '<div class="grow"><p><strong>' + o.lost + ' sessions in week ' + o.week + ' were cancelled or not logged.</strong> You can repeat that week.</p>';
     if (!T.offerOpen) {
-      return h + '<div class="btn-row"><button class="btn slim" data-act="repeat-see" aria-expanded="false">See what would change</button>' +
+      return h + '<div class="btn-row"><button class="btn slim" data-act="repeat-see">See what would change</button>' +
         '<button class="btn slim ghost" data-act="repeat-no" data-c="' + o.c + '">Carry on as planned</button></div></div></div>';
     }
-    var pv = repeatPreview(o.slot), t = today();
+    var pv = repeatPreview(o.w), t = today();
     h += '<h4 class="sub-h" tabindex="-1" id="offer-h">What would change</h4><ul class="plain">' +
-      '<li>Week ' + P.weeks[pv.again].n + ' runs again in the week of ' + esc(fmtLong(weekStart(o.slot))) + (weekStart(o.slot) <= t ? ', which is this week' : '') + '.</li>' +
+      '<li>Week ' + o.week + ' runs again in the week of ' + esc(fmtLong(weekStart(o.slot))) + (weekStart(o.slot) <= t ? ', which is this week' : '') + '.</li>' +
       '<li>The weeks after it each move back one week.</li>' +
       pv.drop.map(function (w) { return '<li><strong>' + esc(weekDesc(w).replace(/^w/, 'W')) + ' drops out</strong> to make room.</li>'; }).join('') +
+      (pv.lostCopy != null ? '<li><strong>The repeat of week ' + P.weeks[pv.lostCopy].n + ' drops out</strong> to make room.</li>' : '') +
       '<li>Race day stays ' + esc(fmtLong(P.race)) + '.</li>' +
       '<li>Retests, chemo days and away days stay on their dates.</li></ul>' +
       '<table class="moves"><caption>Week by week</caption><thead><tr><th scope="col">Week of</th><th scope="col">Now</th><th scope="col">Would be</th></tr></thead><tbody>' +
       pv.rows.map(function (r) {
-        return '<tr><th scope="row">' + esc(fmtDay(weekStart(r.c)).slice(4)) + '</th><td>Week ' + P.weeks[r.was].n + '</td><td>Week ' + P.weeks[r.now].n + (r.c === o.slot ? ' again' : '') + '</td></tr>';
+        return '<tr><th scope="row">' + esc(fmtDay(weekStart(r.c)).slice(4)) + '</th><td>Week ' + P.weeks[r.was].n + '</td><td>Week ' + P.weeks[r.now].n + (r.again ? ' again' : '') + '</td></tr>';
       }).join('') + '</tbody></table>' +
-      '<div class="btn-row"><button class="btn slim" data-act="repeat-yes" data-c="' + o.slot + '">Repeat week ' + P.weeks[pv.again].n + '</button>' +
+      '<div class="btn-row"><button class="btn slim" data-act="repeat-yes" data-w="' + o.w + '" data-c="' + o.slot + '">Repeat week ' + o.week + '</button>' +
       '<button class="btn slim ghost" data-act="repeat-no" data-c="' + o.c + '">Carry on as planned</button></div>';
     return h + '</div></div>';
   }
@@ -1736,7 +1838,8 @@
   /* ----- Change this day: cancel it, or mark, move or clear a chemo day ----- */
   function dayTools(iso, p, log) {
     if (p.kind === 'before' || p.kind === 'after') { return ''; }
-    var h = '<div class="daytools"><button class="link-btn" data-act="day-more" aria-expanded="' + !!T.dayOpen + '" aria-controls="daybox">' + ic('cal', 20) + 'Change this day<span class="chev">' + ic('chevD', 18) + '</span></button>';
+    /* What a change to this day did is said here, next to the buttons that did it */
+    var h = '<div class="daytools">' + (T.msg && T.msg.r === 'session:day' ? mnote(T.msg.kind || 'ok', esc(T.msg.text)) : '') + '<button class="link-btn" data-act="day-more" aria-expanded="' + !!T.dayOpen + '"' + (T.dayOpen ? ' aria-controls="daybox"' : '') + '>' + ic('cal', 20) + 'Change this day<span class="chev">' + ic('chevD', 18) + '</span></button>';
     if (!T.dayOpen) { return h + '</div>'; }
     h += '<div class="plain-card daybox" id="daybox">';
     var race = iso === P.race, chemo = isChemo(iso);
@@ -1770,7 +1873,7 @@
     return '<li class="prow"><span class="pl">' + label + (small ? '<small>' + small + '</small>' : '') + '</span>' + (btns ? '<span class="pb">' + btns + '</span>' : '') + '</li>';
   }
   function confirmRow(text, yesAct, noAct, attr, yesLabel) {
-    return '<li class="prow"><div class="note warn"><div class="grow">' + text + '<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="' + yesAct + '"' + attr + '>' + (yesLabel || 'Remove it') + '</button><button class="btn slim quiet" data-act="' + noAct + '"' + attr + '>Keep it</button></div></div></div></li>';
+    return '<li class="prow"><div class="note warn"><div class="grow" role="group" aria-labelledby="cf-l"><span id="cf-l">' + text + '</span><div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="' + yesAct + '"' + attr + '>' + (yesLabel || 'Remove it') + '</button><button class="btn slim quiet" data-act="' + noAct + '"' + attr + '>Keep it</button></div></div></div></li>';
   }
   function chemoRow(d) {
     var p = dayPlan(d), was = P.sessions[p.planned] ? P.sessions[p.planned].short : '', gap = diffDays(P.race, d);
@@ -1784,11 +1887,11 @@
     var t = today(), s = state.settings, h = screenHead('Change the plan', 'Chemo, away and cancelled days');
     var ch = state.plan.chemo.slice().sort(), soon = ch.filter(function (d) { return d >= t; }), past = ch.filter(function (d) { return d < t; });
     h += '<div class="cards">';
-    if (T.msg && T.msg.r === 'plan') { h += note(T.msg.kind || 'ok', esc(T.msg.text)); }
+    function pm(k) { return T.msg && T.msg.r === 'plan:' + k ? mnote(T.msg.kind || 'ok', esc(T.msg.text)) : ''; }
 
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Chemo days</h3><p class="muted small">' + esc(P.text.chemo) + '</p>';
     h += soon.length ? '<ul class="plist">' + soon.map(chemoRow).join('') + '</ul>' : '<p class="muted">No chemo days coming up. Add one and it will appear here.</p>';
-    h += '<button class="btn ghost" data-act="chemo-add">' + ic('plus', 20) + 'Add a chemo day</button>';
+    h += pm('chemo') + '<button class="btn ghost" data-act="chemo-add">' + ic('plus', 20) + 'Add a chemo day</button>';
     if (past.length) {
       h += '<button class="link-btn" data-act="past-chemo" aria-expanded="' + !!T.pastOpen + '">Earlier chemo days (' + past.length + ')<span class="chev">' + ic('chevD', 18) + '</span></button>';
       if (T.pastOpen) { h += '<ul class="plist">' + past.reverse().map(chemoRow).join('') + '</ul>'; }
@@ -1805,20 +1908,21 @@
         '<button class="btn slim quiet" data-act="away-edit" data-i="' + x.i + '" aria-label="Change ' + label + '">Change</button>' +
         '<button class="btn slim quiet" data-act="away-ask" data-i="' + x.i + '" aria-label="Remove ' + label + '">Remove</button>');
     }).join('') + '</ul>' : '<p class="muted">No away days. Add some and they will appear here.</p>';
-    h += '<button class="btn ghost" data-act="away-add">' + ic('plus', 20) + 'Add away days</button></div></div>';
+    h += pm('away') + '<button class="btn ghost" data-act="away-add">' + ic('plus', 20) + 'Add away days</button></div></div>';
 
     var cz = Object.keys(state.plan.cancelled).sort().reverse();
-    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Cancelled days</h3><p class="muted small">' + esc(P.text.cancelled) + ' To cancel a day, pick it on the Today screen and press Change this day.</p>';
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Cancelled days</h3><p class="muted small">' + esc(P.text.cancelled) + ' To cancel a day, pick it on the Today screen and press Change this day.</p>' + pm('cancel');
     h += cz.length ? '<ul class="plist">' + cz.map(function (d) {
       var p = dayPlan(d), why = cancelWord(state.plan.cancelled[d].reason);
       return prow(esc(fmtLong(d)), esc(p.short) + (why ? ' · ' + esc(why) : ''), '<button class="btn slim quiet" data-act="uncancel" data-iso="' + d + '" aria-label="Bring back ' + esc(fmtLong(d)) + '">Bring back</button>');
     }).join('') + '</ul>' : '<p class="muted">Days you cancel will appear here.</p>';
     h += '</div></div>';
 
-    var seq = planSeq(), reps = state.plan.repeats.slice().sort(function (a, b) { return a - b; });
-    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Repeated weeks</h3><p class="muted small">If three or more sessions in a week are cancelled or not logged, the Today screen offers to repeat that week. Race day never moves.</p>';
+    var seq = planSeq(), cwNow = calWeekOf(t), reps = seq.map(function (w, c) { return c; }).filter(function (c) { return seq.again[c]; });
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Repeated weeks</h3><p class="muted small">If three or more sessions in a week are cancelled or not logged, the Today screen offers to repeat that week. Race day never moves.</p>' + pm('rep');
     h += reps.length ? '<ul class="plist">' + reps.map(function (c) {
-      return prow('Week ' + P.weeks[seq[c]].n + ', again', 'Week of ' + esc(fmtLong(weekStart(c))), '<button class="btn slim quiet" data-act="repeat-undo" data-c="' + c + '" aria-label="Undo repeating week ' + P.weeks[seq[c]].n + '">Undo</button>');
+      return prow('Week ' + P.weeks[seq[c]].n + ', again', 'Week of ' + esc(fmtLong(weekStart(c))) + (c < cwNow ? '. Already done, so it stays' : ''),
+        c < cwNow ? '' : '<button class="btn slim quiet" data-act="repeat-undo" data-w="' + seq[c] + '" data-c="' + c + '" aria-label="Undo repeating week ' + P.weeks[seq[c]].n + ' in the week of ' + esc(fmtLong(weekStart(c))) + '">Undo</button>');
     }).join('') + '</ul>' : '<p class="muted">Weeks you repeat will appear here.</p>';
     h += '</div></div></div>';
     return h;
@@ -1869,7 +1973,7 @@
       '<button class="row" data-act="w-note">' + ic('pen', 20) + '<span class="rl">Note<small>Optional</small></span><span class="rv ' + (L.note ? 'text' : 'empty') + '">' + (L.note ? esc(L.note) : 'Add') + '</span></button>' +
       '</div></div></div>';
     h += '</div>';
-    if (T.msg && T.msg.r === 'finish') { h += '<div style="margin-top:12px">' + note('warn', esc(T.msg.text)) + '</div>'; }
+    if (T.msg && T.msg.r === 'finish') { h += '<div style="margin-top:12px">' + mnote('warn', esc(T.msg.text)) + '</div>'; }
     h += '<div class="sticky-foot"><div class="foot-row"><button class="btn" data-act="finish">' + ic('tick') + (L.status === 'done' ? 'Save changes' : 'Save session') + '</button>' + safetyBtn() + '</div></div>';
     if (state.sessions[iso]) {
       h += T.confirm === 'log' ? '<div class="note warn"><div class="grow">Clear everything logged for this day?<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="log-del">Clear it</button><button class="btn slim quiet" data-act="log-keep">Keep it</button></div></div></div>'
@@ -1901,7 +2005,7 @@
         (nd.next != null ? '<button class="btn slim" data-act="go-up" data-ex="' + b.id + '" data-kg="' + nd.next + '">Use ' + num(nd.next) + ' kg</button>' : '') + '</div>';
     }
     if (b.cfg) {
-      if (T.msg && T.msg.r === 'rounds') { h += note('ok', esc(T.msg.text)); }
+      if (T.msg && T.msg.r === 'rounds') { h += mnote('ok', esc(T.msg.text)); }
       h += '<button class="btn" data-act="rounds">' + ic('bell') + (bagState(L) ? 'Carry on with the round timer' : 'Start the round timer') + '</button>';
     }
     if (b.rounds) {
@@ -1966,7 +2070,7 @@
   function viewTest(id) {
     var def = testDef(id), t = testRec(id), h = screenHead(def.name, 'Take your time. Everything saves as you go.');
     h += '<div class="cards">';
-    if (T.msg && T.msg.r === 'test') { h += note(T.msg.kind || 'ok', esc(T.msg.text)); }
+    if (T.msg && T.msg.r === 'test') { h += mnote(T.msg.kind || 'ok', esc(T.msg.text)); }
     if (t.stop) {
       h += '<div class="note warn">' + ic('alert', 20) + '<div class="grow"><strong>Stopped early on ' + esc(fmtDay(t.stop.date)) + (t.stop.why ? ': ' + esc(stopWord(t.stop.why).toLowerCase()) : '') + '.</strong>' + (t.stop.note ? ' ' + esc(t.stop.note) : '') + ' What you entered is saved.</div></div>';
     }
@@ -2007,12 +2111,12 @@
   function viewSettings() {
     var s = state.settings, h = screenHead('Settings', '');
     h += '<div class="cards">';
-    if (T.msg && T.msg.r === 'settings') { h += note('ok', esc(T.msg.text)); }
+    function sm(k) { return T.msg && T.msg.r === 'settings:' + k ? mnote(T.msg.kind || 'ok', esc(T.msg.text)) : ''; }
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Your dumbbells</h3><p class="muted small">Tick each weight you own. Starting weights and suggestions only use these.</p>' + dumbbellChips() + '</div></div>';
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Wheelchair</h3><button class="switch" role="switch" data-act="set-chair" aria-checked="' + !!s.hasChair + '"><span class="sl">I have a chair<small>Until this is on, chair intervals and long pushes show the band circuit.</small></span><span class="so">' + (s.hasChair ? 'On' : 'Off') + '</span><span class="sw"></span></button></div></div>';
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Chemo and the plan</h3>' +
       '<div class="rows"><a class="row" href="#/plan" style="text-decoration:none">' + ic('cal', 20) + '<span class="rl">Change the plan<small>Chemo, away and cancelled days</small></span><span class="rv empty">Open</span></a>' +
-      '<button class="row" data-act="helpline">' + ic('phone', 20) + '<span class="rl">Chemo helpline<small>For the safety card. Stored on this device only.</small></span><span class="rv ' + (s.helpline ? 'text' : 'empty') + '">' + (s.helpline ? esc(s.helpline) : 'Set') + '</span></button></div>' +
+      '<button class="row" data-act="helpline">' + ic('phone', 20) + '<span class="rl">Chemo helpline<small>For the safety card. Stored on this device only.</small></span><span class="rv ' + (s.helpline ? 'text' : 'empty') + '">' + (s.helpline ? esc(s.helpline) : 'Set') + '</span></button></div>' + sm('help') +
       '<button class="switch" role="switch" data-act="set-easy" aria-checked="' + !!s.easyAfterChemo + '"><span class="sl">Easy day after chemo<small>Off: the day after chemo is a normal session. On: it is an easy one, with half the sets, rounds or time.</small></span><span class="so">' + (s.easyAfterChemo ? 'On' : 'Off') + '</span><span class="sw"></span></button>' +
       '<button class="switch" role="switch" data-act="set-sound" aria-checked="' + !!s.sound + '"><span class="sl">Round timer bell<small>The bell and the 10-second warning. The screen shows every change as well.</small></span><span class="so">' + (s.sound ? 'On' : 'Off') + '</span><span class="sw"></span></button></div></div>';
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Tests</h3><div class="rows">' + P.tests.map(function (x) {
@@ -2023,19 +2127,21 @@
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Daybook file</h3><p class="muted small">Makes a text file of one phase of the plan for My Medical Daybook. In Daybook: Exercise, Add/Edit programme, then Add from a photo or PDF of the plan, and choose this file.</p>' +
       '<div class="chips" role="group" aria-label="Phase to put in the file">' + EXPORT_PHASES.map(function (id) {
         return '<button class="chip" data-act="dayb-phase" data-p="' + id + '" aria-pressed="' + (dp === id) + '">' + esc(P.phases[id].name) + '</button>';
-      }).join('') + '</div>' + (T.msg && T.msg.r === 'daybook' ? note(T.msg.kind || 'ok', esc(T.msg.text)) : '') +
+      }).join('') + '</div>' + (T.msg && T.msg.r === 'daybook' ? mnote(T.msg.kind || 'ok', esc(T.msg.text)) : '') +
       '<button class="btn ghost" data-act="dayb-get">Get the Daybook file</button></div></div>';
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Try another day</h3><p class="muted small">For testing. The app pretends it is a different day so you can see and log any session. Anything you log is saved as real, so clear it afterwards if you were only trying things out.</p><div class="rows">' +
-      rowBtn('pretend', 'Pretend today is', '', state.ui.pretend ? fmtDay(state.ui.pretend) : null, '') + '</div>' +
+      rowBtn('pretend', 'Pretend today is', '', state.ui.pretend ? fmtDay(state.ui.pretend) : null, '') + '</div>' + sm('pretend') +
       (state.ui.pretend ? '<button class="btn ghost" data-act="pretend-off">Back to real today</button>' : '') + '</div></div>';
-    var sl = state.safety.slice().reverse().slice(0, 20);
-    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Safety log</h3><p class="tag">' + ic('lock', 16) + 'Private. Only you can see this.</p>' +
+    var sl = state.safety.slice().reverse();
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Safety log</h3><p class="tag">' + ic('lock', 16) + 'Private. Only you can see this.</p>' + sm('safe') +
       (sl.length ? '<ul class="entries">' + sl.map(function (e) {
         return '<li class="entry"><div class="entry-h">' + ic('alert', 20) + '<span>' + esc(e.what || 'Session') + '</span><span class="when">' + esc(fmtDay(e.date)) + ', ' + esc(e.time) + '</span></div>' +
-          '<p>Stopped early' + (e.why ? ': ' + esc(stopWord(e.why).toLowerCase()) : '') + '.' + (e.note ? ' ' + esc(e.note) : '') + '</p></li>';
+          '<p>Stopped early' + (e.why ? ': ' + esc(stopWord(e.why).toLowerCase()) : '') + '.' + (e.note ? ' ' + esc(e.note) : '') + '</p>' +
+          (T.confirm === 'safe:' + e.id ? '<div class="btn-row" role="group" aria-label="Delete this entry from the safety log?"><button class="btn slim danger" data-act="safe-del" data-id="' + esc(e.id) + '">Delete it</button><button class="btn slim quiet" data-act="safe-keep" data-id="' + esc(e.id) + '">Keep it</button></div>'
+            : '<button class="link-btn small" data-act="safe-ask" data-id="' + esc(e.id) + '" aria-label="Delete the entry for ' + esc(fmtDay(e.date)) + ', ' + esc(e.time) + '">Delete</button>') + '</li>';
       }).join('') + '</ul>' : '<p class="muted">Sessions you stop from the "Something\'s not right" card will appear here.</p>') + '</div></div>';
-    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Your data</h3><p class="muted small">Everything is saved on this device only.</p>' +
-      (T.confirm === 'clear' ? '<div class="note warn"><div class="grow">Clear every session, test and diary entry on this device? This cannot be undone.<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="clear-yes">Clear it all</button><button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Your data</h3><p class="muted small">Everything is saved on this device only.</p>' + sm('data') +
+      (T.confirm === 'clear' ? '<div class="note warn"><div class="grow" role="group" aria-labelledby="cf-l"><span id="cf-l">Clear every session, test and diary entry on this device? This cannot be undone.</span><div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="clear-yes">Clear it all</button><button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
         : '<button class="btn ghost" data-act="clear-ask">Clear all data</button>') + '</div></div>';
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">About</h3><p>26.2 Rounds, version ' + VERSION + '.</p><p class="muted small">This app records what happened. It is not medical advice. If you are worried, call 111 or your chemo helpline.</p></div></div>';
     h += '</div>';
@@ -2060,9 +2166,10 @@
       document.title = '26.2 Rounds';
       m.innerHTML = '<div class="cards"><div class="card"><div class="card-pad"><h2 tabindex="-1">This screen would not open</h2><p>Something in the saved data is stopping it. Nothing has been deleted.</p>' +
         (route.name !== 'today' ? '<a class="btn" href="#/">Back to today</a>' : '') +
-        (T.confirm === 'clear' ? '<div class="note warn"><div class="grow">Clear every session, test and diary entry on this device? This cannot be undone.<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="clear-yes">Clear it all</button><button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
+        (T.confirm === 'clear' ? '<div class="note warn"><div class="grow" role="group" aria-labelledby="cf-l"><span id="cf-l">Clear every session, test and diary entry on this device? This cannot be undone.</span><div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="clear-yes">Clear it all</button><button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
           : '<button class="btn ghost" data-act="clear-ask">Clear all data</button>') + '</div></div></div>';
     }
+    footPad();
   }
   function renderInner(m, animate) {
     var h, title = '26.2 Rounds';
@@ -2097,6 +2204,7 @@
     window.scrollTo(0, 0);
     if (!firstLoad) { var hd = $('#main h2'); if (hd) { hd.focus({ preventScroll: true }); } }
     firstLoad = false;
+    if (T.msg) { settle(); }
   }
   function go(hash) { if (location.hash === hash) { navigate(); } else { location.hash = hash; } }
 
@@ -2115,7 +2223,7 @@
   var A = {
     'skip': function () { var t = $('#main h2') || $('#main'); t.focus(); },
     /* tools */
-    'tool-x': function () { closeTool(); },
+    'tool-x': function () { toolX(); },
     'tool-ok': function () { toolOk(); },
     'kp': function (el) { tool.press(el.dataset.k); },
     'scale': function (el) { tool.pick(+el.dataset.v); },
@@ -2133,7 +2241,7 @@
     'ack-chemo': function () { state.plan.chemo.forEach(function (c) { var g = diffDays(P.race, c); if (g >= 0 && g <= 7) { state.plan.ack[c] = true; } }); save(); paintRegion('session'); },
     'pretend-off': function () {
       state.ui.pretend = null; state.ui.focus = null; T.drafts = {}; save();
-      flash('settings', 'Back to real today.');
+      flash('settings:pretend', 'Back to real today.');
       refresh();
       if (!focusKey('act=pretend')) { var hd = $('#main h2'); if (hd) { hd.focus({ preventScroll: true }); } }
     },
@@ -2147,14 +2255,14 @@
       var iso = state.ui.focus;
       state.plan.cancelled[iso] = { reason: T.reason };
       T.confirm = null; T.reason = ''; save();
-      flash('session', 'Cancelled. ' + P.text.cancelled);
+      flash('session:day', 'Cancelled. ' + P.text.cancelled);
       repaintToday(); focusKey('act=uncancel|iso=' + iso);
     },
     'uncancel': function (el) {
       var iso = el.dataset.iso;
       delete state.plan.cancelled[iso]; save();
-      if (route.name === 'plan') { flash('plan', fmtLong(iso) + ' is back in the plan.'); refresh(); focusHead(); return; }
-      flash('session', 'This day is back in the plan.');
+      if (route.name === 'plan') { flash('plan:cancel', fmtLong(iso) + ' is back in the plan.'); refresh(); focusHead(); return; }
+      flash('session:day', 'This day is back in the plan.');
       repaintToday(); focusKey('act=cancel-ask') || focusKey('act=day-more');
     },
     'chemo-on': function () {
@@ -2162,32 +2270,32 @@
       if (iso === P.race || isChemo(iso)) { return; }
       state.plan.chemo.push(iso); state.plan.chemo.sort();
       delete state.plan.cancelled[iso]; save();
-      flash('session', fmtLong(iso) + ' is now a chemo day.');
+      flash('session:day', fmtLong(iso) + ' is now a chemo day.');
       repaintToday(); focusKey('act=chemo-off|iso=' + iso);
     },
     'chemo-off': function (el) {
       var iso = el.dataset.iso;
       state.plan.chemo = state.plan.chemo.filter(function (d) { return d !== iso; }); save();
-      flash('session', fmtLong(iso) + ' is no longer a chemo day.');
+      flash('session:day', fmtLong(iso) + ' is no longer a chemo day.');
       repaintToday(); focusKey('act=chemo-on');
     },
     'chemo-move': function (el) {
       var from = el.dataset.iso, onPlan = route.name === 'plan';
-      openDate({ title: 'Move chemo day', label: 'New date for the chemo on ' + fmtDay(from), value: from, min: P.start, max: P.race, onOk: function (v) {
+      openDate({ title: 'Move chemo day', label: 'New date for the chemo on ' + fmtDay(from), value: from, min: P.start, max: addDays(P.race, -1), onOk: function (v) {
         if (v === from) { return; }
         if (isChemo(v)) { return fmtDay(v) + ' is already a chemo day.'; }
         state.plan.chemo = state.plan.chemo.filter(function (d) { return d !== from; }).concat([v]).sort();
         delete state.plan.cancelled[v]; save();
-        flash(onPlan ? 'plan' : 'session', 'Chemo moved from ' + fmtDay(from) + ' to ' + fmtDay(v) + '.');
+        flash(onPlan ? 'plan:chemo' : 'session:day', 'Chemo moved from ' + fmtDay(from) + ' to ' + fmtDay(v) + '.');
       } });
     },
     'chemo-add': function () {
       var t = today();
-      openDate({ title: 'Add a chemo day', label: 'Chemo date', value: t < P.start ? P.start : t > P.race ? P.race : t, min: P.start, max: P.race, onOk: function (v) {
+      openDate({ title: 'Add a chemo day', label: 'Chemo date', value: t < P.start ? P.start : t >= P.race ? addDays(P.race, -1) : t, min: P.start, max: addDays(P.race, -1), onOk: function (v) {
         if (isChemo(v)) { return fmtDay(v) + ' is already a chemo day.'; }
         state.plan.chemo.push(v); state.plan.chemo.sort();
         delete state.plan.cancelled[v]; save();
-        flash('plan', fmtLong(v) + ' added as a chemo day.');
+        flash('plan:chemo', fmtLong(v) + ' added as a chemo day.');
       } });
     },
     'chemo-ask': function (el) { T.confirm = 'chemo:' + el.dataset.iso; refresh(); focusKey('act=chemo-keep|iso=' + el.dataset.iso); },
@@ -2196,7 +2304,7 @@
       var iso = el.dataset.iso;
       state.plan.chemo = state.plan.chemo.filter(function (d) { return d !== iso; });
       T.confirm = null; save();
-      flash('plan', 'Chemo day on ' + fmtLong(iso) + ' removed.');
+      flash('plan:chemo', 'Chemo day on ' + fmtLong(iso) + ' removed.');
       refresh(); focusKey('act=chemo-add');
     },
     'past-chemo': function () { T.pastOpen = !T.pastOpen; refresh(); focusKey('act=past-chemo'); },
@@ -2209,7 +2317,7 @@
       var t = today(), d = t < P.start ? P.start : t > P.race ? P.race : t;
       openRange({ title: 'Add away days', from: d, to: d, min: P.start, max: P.race, onOk: function (a, b) {
         state.plan.away.push({ from: a, to: b }); save();
-        flash('plan', 'Away days added: ' + fmtDay(a) + (a === b ? '' : ' to ' + fmtDay(b)) + '.');
+        flash('plan:away', 'Away days added: ' + fmtDay(a) + (a === b ? '' : ' to ' + fmtDay(b)) + '.');
       } });
     },
     'away-edit': function (el) {
@@ -2217,7 +2325,7 @@
       if (!r) { return; }
       openRange({ title: 'Change away days', from: r.from, to: r.to, min: P.start, max: P.race, onOk: function (a, b) {
         r.from = a; r.to = b; save();
-        flash('plan', 'Away days changed: ' + fmtDay(a) + (a === b ? '' : ' to ' + fmtDay(b)) + '.');
+        flash('plan:away', 'Away days changed: ' + fmtDay(a) + (a === b ? '' : ' to ' + fmtDay(b)) + '.');
       } });
     },
     'away-ask': function (el) { T.confirm = 'away:' + el.dataset.i; refresh(); focusKey('act=away-keep|i=' + el.dataset.i); },
@@ -2225,7 +2333,7 @@
     'away-del': function (el) {
       state.plan.away.splice(+el.dataset.i, 1);
       T.confirm = null; save();
-      flash('plan', 'Away days removed.');
+      flash('plan:away', 'Away days removed.');
       refresh(); focusKey('act=away-add');
     },
     'repeat-see': function () { T.offerOpen = true; paintRegion('session'); var hd = $('#offer-h'); if (hd) { hd.focus({ preventScroll: true }); } },
@@ -2235,23 +2343,23 @@
       paintRegion('session'); focusHead();
     },
     'repeat-yes': function (el) {
-      var c = +el.dataset.c, wk;
-      if (!canRepeatAt(c) || state.plan.repeats.indexOf(c) >= 0) { return; }
-      state.plan.repeats.push(c); state.plan.repeats.sort(function (a, b) { return a - b; });
+      var w = +el.dataset.w, c = +el.dataset.c;
+      if (!movable(w) || planSeq()[c] === w || buildSeq(state.plan.repeats.concat([w]))[c] !== w) { return; }
+      state.plan.repeats.push(w); state.plan.repeats.sort(function (a, b) { return a - b; });
       T.offerOpen = false; T.drafts = {}; save();
-      wk = P.weeks[planWeekFor(c)].n;
-      flash('session', 'Week ' + wk + ' runs again from ' + fmtLong(weekStart(c)) + '. You can undo this in Settings, under Change the plan.');
+      flash('session', 'Week ' + P.weeks[w].n + ' runs again from ' + fmtLong(weekStart(c)) + '. You can undo this in Settings, under Change the plan.');
       repaintToday(); focusHead();
     },
     'repeat-undo': function (el) {
-      var c = +el.dataset.c;
-      state.plan.repeats = state.plan.repeats.filter(function (x) { return x !== c; });
+      var w = +el.dataset.w, k = state.plan.repeats.indexOf(w);
+      if (k < 0) { return; }
+      state.plan.repeats.splice(k, 1);
       T.drafts = {}; save();
-      flash('plan', 'Repeat undone. The weeks are back where they were.');
+      flash('plan:rep', 'Repeat undone. The weeks are back where they were.');
       refresh(); focusHead();
     },
-    'helpline': function () { openTel({ onOk: function (v) { flash('settings', v ? 'Chemo helpline number saved on this device.' : 'Chemo helpline number removed.'); } }); },
-    'help-add': function () { openTel({ onOk: function () { openSafety(false); return false; } }); },
+    'helpline': function () { openTel({ onOk: function (v) { flash('settings:help', v ? 'Chemo helpline number saved on this device.' : 'Chemo helpline number removed.'); } }); },
+    'help-add': function () { var was = safetyPaused; openTel({ onOk: function () { openSafety(was); return false; }, onX: function () { openSafety(was); } }); },
     'set-sound': function () { state.settings.sound = !state.settings.sound; save(); say('Round timer bell ' + (state.settings.sound ? 'on.' : 'off.')); refresh(); if (state.settings.sound) { bell(1); } },
 
     /* safety card (6.4) and round timer (6.3) */
@@ -2375,7 +2483,17 @@
     },
     'log-ask': function () { T.confirm = 'log'; refresh(); focusKey('act=log-keep'); },
     'log-keep': function () { T.confirm = null; refresh(); focusKey('act=log-ask'); },
+    'safe-ask': function (el) { T.confirm = 'safe:' + el.dataset.id; refresh(); focusKey('act=safe-keep|id=' + el.dataset.id); },
+    'safe-keep': function (el) { T.confirm = null; refresh(); focusKey('act=safe-ask|id=' + el.dataset.id); },
+    'safe-del': function (el) {
+      state.safety = state.safety.filter(function (e) { return e.id !== el.dataset.id; });
+      T.confirm = null; save();
+      flash('settings:safe', 'Safety log entry deleted.');
+      refresh(); focusHead();
+    },
     'log-del': function () {
+      /* Clearing a day's log also clears what the safety card logged for it */
+      state.safety = state.safety.filter(function (e) { return e.iso !== route.iso; });
       delete state.sessions[route.iso]; delete T.drafts[route.iso]; save();
       flash('session', 'Log cleared.');
       go('#/');
@@ -2405,7 +2523,7 @@
       var id = route.id, t = testRec(id), any = P.testBody.concat(P.testItems).some(function (f) { return t[f.id] != null; });
       if (!any) { shudder(el); flash('test', 'Nothing entered yet. Tap a row to add a result.', 'warn'); refresh(); return; }
       var first = !t.saved;
-      setTest(id, function (r) { r.saved = true; r.savedAt = r.savedAt || Date.now(); });
+      setTest(id, function (r) { r.saved = true; r.savedAt = r.savedAt || Date.now(); delete r.stop; });
       flash('test', first ? testDef(id).name + ' saved. ' + (id === 'start' ? 'Nice work.' : 'Starting weights recalculated.') : 'Changes saved.' + (id === 'start' ? '' : ' Starting weights recalculated.'));
       refresh();
       var card = $('#main .note.ok'); if (card) { card.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' }); }
@@ -2436,7 +2554,7 @@
     'pretend': function () {
       openDate({ title: 'Pretend today is', value: state.ui.pretend || realToday(), min: addDays(P.start, -7), max: addDays(P.race, 7), onOk: function (v) {
         state.ui.pretend = v === realToday() ? null : v; state.ui.focus = null; save();
-        flash('settings', state.ui.pretend ? 'The app now thinks it is ' + fmtLong(v) + '.' : 'Back to real today.');
+        flash('settings:pretend', state.ui.pretend ? 'The app now thinks it is ' + fmtLong(v) + '.' : 'Back to real today.');
       } });
     },
     'clear-ask': function () { T.confirm = 'clear'; refresh(); focusKey('act=clear-no'); },
@@ -2444,7 +2562,7 @@
     'clear-yes': function () {
       state = fresh(); T.drafts = {}; T.testDrafts = {}; T.confirm = null; save();
       try { localStorage.removeItem(KEY + '.damaged'); } catch (e) { /* nothing more to do */ }
-      flash('settings', 'All data cleared.');
+      flash('settings:data', 'All data cleared.');
       refresh();
       focusKey('act=clear-ask');
     }
@@ -2455,7 +2573,8 @@
     var el = e.target.closest ? e.target.closest('[data-act]') : null;
     if (!el || el.tagName === 'INPUT') { return; }
     var fn = A[el.dataset.act];
-    if (fn) { e.preventDefault(); fn(el); }
+    var m0 = T.msg;
+    if (fn) { e.preventDefault(); fn(el); if (T.msg && T.msg !== m0) { settle(); } }
   });
   document.addEventListener('change', function (e) {
     var el = e.target;
@@ -2463,7 +2582,7 @@
   });
   document.addEventListener('keydown', function (e) {
     if (!tool) { return; }
-    if (e.key === 'Escape') { e.preventDefault(); closeTool(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); toolX(); return; }
     if (e.key === 'Tab') {
       tool.tabbed = true;
       var f = $$('#tool button, #tool textarea, #tool input').filter(function (x) { return !x.disabled && x.offsetParent !== null; });
@@ -2485,6 +2604,7 @@
   window.addEventListener('hashchange', function () { if (tool) { closeTool(true); } navigate(); });
   var resizeT = null, lastW = window.innerWidth;
   window.addEventListener('resize', function () {
+    footPad();
     if (window.innerWidth === lastW) { return; }
     lastW = window.innerWidth;
     clearTimeout(resizeT);

@@ -349,6 +349,8 @@ body.tooling #app { filter: blur(9px); }
 .tool-x:active { transform: scale(.92); }
 .tool-body { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 16px; }
 .tool-hint { color: var(--muted); text-align: center; min-height: 1.5em; }
+/* Nothing in a tool is squashed to fit: at large text the tool scrolls instead */
+.tool-in > * { flex-shrink: 0; }
 .btn.ok { min-height: 68px; font-size: 1.375rem; font-family: var(--head); letter-spacing: .04em; }
 .kp-d { display: flex; align-items: baseline; justify-content: center; gap: 10px; min-height: 96px; font-family: var(--head); font-weight: 600; font-size: min(4.5rem, 20vw); line-height: 1; color: var(--pcuk); font-variant-numeric: tabular-nums; }
 .kp-d.cue { color: var(--muted); letter-spacing: .06em; font-size: min(3.5rem, 15vw); }
@@ -402,7 +404,8 @@ body.tooling #app { filter: blur(9px); }
 .rnd[data-seg="rest"] { background: var(--done-fill); border-color: var(--done); }
 .rnd[data-seg="ready"] { background: var(--amber-fill); border-color: var(--amber); }
 .rnd.paused { border-style: dashed; border-color: var(--edge); }
-.rnd.warn { border-color: #E08A00; }
+.rnd.warn { border-color: #E08A00; box-shadow: inset 0 0 0 3px #E08A00; }
+.rnd[data-seg="rest"].warn { border-color: var(--amber); box-shadow: inset 0 0 0 3px var(--amber); }
 .rnd-phase { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 .rnd-theme { font-family: var(--head); font-weight: 600; font-size: 1.5rem; line-height: 1.2; }
 .rnd-what { min-height: 3em; max-width: 32ch; }
@@ -465,7 +468,7 @@ body.tooling #app { filter: blur(9px); }
 <div id="tool" hidden></div>
 <div id="live" class="vh" aria-live="polite" role="status"></div>
 <noscript><p style="padding:24px">26.2 Rounds needs JavaScript switched on to work.</p></noscript>
-<script src="content/plan.js?v=0.2.0"></script>
-<script src="js/scripts.js?v=0.2.0"></script>
+<script src="content/plan.js?v=0.2.1"></script>
+<script src="js/scripts.js?v=0.2.1"></script>
 </body>
 </html>
