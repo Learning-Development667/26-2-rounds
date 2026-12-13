@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.1.2';
+  var VERSION = '0.1.3';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 1;
@@ -24,7 +24,12 @@
   var WD3 = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   var MO = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var MO3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  function isIso(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !isNaN(toDate(s).getTime()); }
+  function isIso(s) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) { return false; }
+    var d = toDate(s);
+    /* Round trip, so 30 February is refused rather than rolled into March */
+    return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+  }
   function toDate(iso) { return new Date(iso + 'T00:00:00Z'); }
   function toIso(d) { return d.toISOString().slice(0, 10); }
   function addDays(iso, n) { return toIso(new Date(toDate(iso).getTime() + n * DAY)); }
@@ -238,8 +243,12 @@
     var rt = P.tests.filter(function (t) { return t.id !== 'start' && t.dates.indexOf(iso) >= 0; })[0];
     if (rt) { p.kind = 'test'; p.test = rt.id; p.when = ''; }
     if (isAway(iso)) { p.away = true; if (TRAIN[p.kind]) { p.kind = 'travel'; delete p.mins; } }
-    if ((p.kind === 'chair' || p.kind === 'long' || p.kind === 'easy') && !state.settings.hasChair) {
-      p.was = p.kind; p.kind = 'band'; p.note = P.text.noChair; delete p.mins;
+    if (p.kind === 'travel' || (p.kind === 'bag' && (P.phases[p.phase].bag || {}).shadow)) { p.when = ''; }
+    /* No chair yet: chair days show the band circuit. A day that is already logged keeps what was logged. */
+    if (p.kind === 'chair' || p.kind === 'long' || p.kind === 'easy') {
+      var lg = state.sessions[iso];
+      var noChair = lg && (lg.kind === 'band' || lg.kind === p.kind) ? lg.kind === 'band' : !state.settings.hasChair;
+      if (noChair) { p.was = p.kind; p.kind = 'band'; p.note = state.settings.hasChair ? '' : P.text.noChair; delete p.mins; }
     }
     if (P.fixed[iso]) { p.kind = 'off'; p.when = ''; p.note = P.fixed[iso].note; p.fixedTitle = P.fixed[iso].title; }
     if (isChemo(iso)) { p.planned = p.kind; p.kind = 'chemo'; p.when = ''; }
@@ -276,9 +285,10 @@
 
   function weekDates(iso) { var mon = addDays(iso, -dow(iso)), a = [], i; for (i = 0; i < 7; i++) { a.push(addDays(mon, i)); } return a; }
   function weekCounts(iso) {
-    var planned = 0, done = 0;
+    var planned = 0, done = 0, tests = {};
     weekDates(iso).forEach(function (d) {
       var p = dayPlan(d), dn = isDoneDay(p);
+      if (p.kind === 'test') { if (tests[p.test]) { return; } tests[p.test] = 1; }
       if (dn) { done++; }
       if (dn || (COUNTS[p.kind] && !p.cancelled)) { planned++; }
     });
@@ -319,7 +329,7 @@
         });
       }
       spec.guide = B.label + '.' + (PH.effort ? ' Effort ' + PH.effort + '.' : '');
-      spec.line = P.text.bag;
+      spec.line = B.shadow ? '' : P.text.bag;
       blocks.push({ t: 'ex', id: 'bag-rounds', name: B.shadow ? 'Shadow boxing rounds' : 'Rounds on the bag', cue: '', mode: 'reps', sets: 1, lo: B.rounds, hi: B.rounds, each: '', unit: 'rounds', rounds: B.shadow ? null : list });
       S.core.forEach(function (it) { blocks.push(mk(it)); });
     } else if (kind === 'chair') {
@@ -388,7 +398,7 @@
     var last = lastEx(b.id, iso), sets = [], i, ls;
     for (i = 0; i < b.sets; i++) {
       ls = last ? (last[i] || last[last.length - 1]) : null;
-      if (b.mode === 'timed') { sets.push({ s: ls && ls.s ? ls.s : b.lo, done: false }); }
+      if (b.mode === 'timed') { sets.push({ s: ls && ls.s && b.lo !== b.hi ? ls.s : b.lo, done: false }); }
       else if (b.id === 'bag-rounds') { sets.push({ r: b.lo, done: false }); }
       else if (b.mode === 'db') { sets.push({ r: ls && ls.r ? ls.r : b.lo, kg: ls && ls.kg != null ? ls.kg : startKg(b.id), done: false }); }
       else { sets.push({ r: ls && ls.r ? ls.r : b.lo, done: false }); }
@@ -407,10 +417,28 @@
     return log;
   }
   function logFor(iso) { return state.sessions[iso] || T.drafts[iso] || (T.drafts[iso] = makeLog(iso)); }
+  /* Fill anything a log is missing as it is opened: an exercise added to the plan later,
+     a weight that was not known when the session was started, or a damaged entry. */
+  function mendLog(L, iso) {
+    var p;
+    if (!L.phase || L.week == null) { p = dayPlan(iso); L.phase = L.phase || p.phase; if (L.week == null) { L.week = p.week; } }
+    L.ex = L.ex || {}; L.warm = L.warm || []; L.timers = L.timers || {};
+    specFor(L.kind, L.phase, L.mins).blocks.forEach(function (b) {
+      var e = L.ex[b.id];
+      if (b.t === 'ex') {
+        if (!e || !Array.isArray(e.sets) || !e.sets.length) { L.ex[b.id] = prefill(b, iso); return; }
+        if (b.mode === 'db') { e.sets.forEach(function (st) { if (!st.done && st.kg == null) { st.kg = startKg(b.id); } }); }
+      }
+      if (b.t === 'push' && !L.push) { L.push = { secs: null, miles: null, route: '', steve: false }; }
+      if (b.t === 'yoga' && !L.yoga) { L.yoga = { secs: null }; }
+    });
+    return L;
+  }
   function commit(iso) { state.sessions[iso] = logFor(iso); delete T.drafts[iso]; save(); }
   function canLog(iso) {
-    if (!isIso(iso) || iso > today()) { return false; }
+    if (!isIso(iso)) { return false; }
     if (state.sessions[iso]) { return true; }
+    if (iso > today()) { return false; }
     var p = dayPlan(iso);
     return !!LOGGABLE[p.kind] && !p.cancelled;
   }
@@ -418,7 +446,7 @@
     var any = false;
     Object.keys(L.ex).forEach(function (k) { L.ex[k].sets.forEach(function (s) { if (s.done) { any = true; } }); });
     if (L.push && L.push.secs) { any = true; }
-    if (L.yoga) { any = true; }
+    if (L.yoga && L.yoga.secs) { any = true; }
     return any;
   }
 
@@ -501,11 +529,12 @@
   /* ================= Small UI services ================= */
   var sayTimer = null;
   function say(text) {
-    var el = $('#live');
+    var el = (tool && $('#tool-live')) || $('#live');
     el.textContent = '';
     clearTimeout(sayTimer);
     sayTimer = setTimeout(function () { el.textContent = text; }, 60);
   }
+  function flash(r, text, kind) { T.msg = { r: r, text: text, kind: kind || '' }; say(text); }
   function shudder(el) {
     if (!el) { return; }
     el.classList.remove('shudder');
@@ -562,7 +591,7 @@
       '</svg><span class="ring-n" aria-hidden="true">' + done + '/' + of + '</span></div>';
   }
   function note(kind, html, icon) {
-    return '<div class="note ' + kind + '" role="status">' + ic(icon || (kind === 'ok' ? 'tick' : 'info'), 20) + '<div class="grow">' + html + '</div></div>';
+    return '<div class="note ' + kind + '">' + ic(icon || (kind === 'ok' ? 'tick' : 'info'), 20) + '<div class="grow">' + html + '</div></div>';
   }
 
   /* ================= Tools: full screen, OK and X ================= */
@@ -576,7 +605,7 @@
       '<div class="tool-top"><h2 id="tool-t" tabindex="-1">' + esc(o.title) + '</h2>' +
       '<button class="tool-x" data-act="tool-x" aria-label="Close without saving">' + ic('x', 26) + '</button></div>' +
       '<div class="tool-body">' + o.body + '</div>' +
-      '<p class="tool-hint" id="tool-hint" role="status"></p>' +
+      '<p class="tool-hint" id="tool-hint" role="status"></p><div class="vh" id="tool-live" aria-live="polite"></div>' +
       '<button class="btn ok" data-act="tool-ok">' + esc(o.okLabel || 'OK') + '</button></div>';
     host.hidden = false;
     document.body.classList.add('tooling');
@@ -597,7 +626,10 @@
     $('#app').inert = false;
     if (!viaPop) { history.back(); }
     refresh();
-    if (!focusKey(t.openerKey)) { var h = $('#main h2'); if (h) { h.focus({ preventScroll: true }); } }
+    if (!focusKey(t.openerKey)) {
+      var exId = /(?:^|\|)ex=([^|]+)/.exec(t.openerKey || ''), hd = $('#main h2');
+      if (!(exId && focusKey('act=ex|ex=' + exId[1])) && hd) { hd.focus({ preventScroll: true }); }
+    }
   }
   function toolHint(text) { var h = $('#tool-hint'); if (h) { h.textContent = text; } }
   function toolOk() { if (tool && (!tool.onOk || tool.onOk() !== false)) { closeTool(); } }
@@ -621,7 +653,7 @@
       var base = isFresh ? '' : s, n;
       if (k === '.') {
         if (!o.dec) { return bad('Whole numbers only.'); }
-        if (base.indexOf('.') >= 0) { return bad(''); }
+        if (base.indexOf('.') >= 0) { return bad('Only one decimal point.'); }
         n = (base || '0') + '.';
       } else {
         n = base + k;
@@ -629,7 +661,7 @@
         if (/\.\d\d/.test(n)) { return bad('One decimal place is enough.'); }
       }
       if (o.max != null && parseFloat(n) > o.max) { return bad('The most is ' + o.max + '.'); }
-      if (n.replace('.', '').length > 5) { return bad(''); }
+      if (n.replace('.', '').length > 5) { return bad('That is too many digits.'); }
       s = n; isFresh = false; paint();
     }
     var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', o.dec ? '.' : '', '0', 'del'];
@@ -638,7 +670,7 @@
       body: '<div class="kp-d" id="kp-d" aria-live="polite" aria-atomic="true"></div><div class="kp">' + keys.map(function (k) {
         if (k === '') { return '<span class="key off" aria-hidden="true"></span>'; }
         if (k === 'del') { return '<button class="key del" data-act="kp" data-k="del" aria-label="Delete">' + ic('del', 30) + '</button>'; }
-        return '<button class="key" data-act="kp" data-k="' + k + '"' + (k === '.' ? ' aria-label="Decimal point"' : '') + (k === '1' ? ' data-first' : '') + '>' + k + '</button>';
+        return '<button class="key" data-act="kp" data-k="' + k + '"' + (k === '.' ? ' aria-label="Decimal point"' : '') + '>' + k + '</button>';
       }).join('') + '</div>',
       onMount: paint,
       press: press,
@@ -646,7 +678,10 @@
         if (/^[0-9]$/.test(e.key)) { press(e.key); return true; }
         if (e.key === '.' || e.key === ',') { press('.'); return true; }
         if (e.key === 'Backspace' || e.key === 'Delete') { press('del'); return true; }
-        if (e.key === 'Enter') { toolOk(); return true; }
+        if (e.key === 'Enter') {
+          if (e.target.closest && (e.target.closest('[data-act="tool-x"]') || (tool.tabbed && e.target.closest('button')))) { return false; }
+          toolOk(); return true;
+        }
         return false;
       },
       onOk: function () {
@@ -661,15 +696,15 @@
   function openScale(o) {
     var val = o.value, i, keys = '';
     for (i = o.min; i <= o.max; i++) {
-      keys += '<button class="key" role="radio" data-act="scale" data-v="' + i + '" aria-checked="' + (val === i) + '"' + (i === (val != null ? val : o.min) ? ' data-first' : '') + '>' + i + '</button>';
+      keys += '<button class="key" data-act="scale" data-v="' + i + '" aria-pressed="' + (val === i) + '"' + (i === (val != null ? val : o.min) ? ' data-first' : '') + '>' + i + '</button>';
     }
     openTool({
       title: o.title,
-      body: '<div class="scale' + (o.max - o.min >= 10 ? ' s11' : '') + '" role="radiogroup" aria-label="' + esc(o.title) + '">' + keys + '</div>' +
+      body: '<div class="scale' + (o.max - o.min >= 10 ? ' s11' : '') + '" role="group" aria-label="' + esc(o.title) + '">' + keys + '</div>' +
         '<div class="scale-ends"><span>' + o.min + ': ' + esc(o.low) + '</span><span>' + o.max + ': ' + esc(o.high) + '</span></div>',
       pick: function (v) {
         val = v;
-        $$('#tool [data-act="scale"]').forEach(function (b) { b.setAttribute('aria-checked', String(+b.dataset.v === v)); });
+        $$('#tool [data-act="scale"]').forEach(function (b) { b.setAttribute('aria-pressed', String(+b.dataset.v === v)); });
         toolHint('');
       },
       onOk: function () {
@@ -776,10 +811,10 @@
     ensureFocus();
     var h = '<h2 class="vh" tabindex="-1">Today</h2>';
     if (state.ui.pretend) {
-      h += '<div class="note warn banner" role="status">' + ic('info', 20) + '<div class="grow">Testing: the app is pretending today is ' + esc(fmtLong(state.ui.pretend)) + '.</div><button class="btn slim ghost" data-act="pretend-off">Back to real today</button></div>';
+      h += '<div class="note warn banner">' + ic('info', 20) + '<div class="grow">Testing: the app is pretending today is ' + esc(fmtLong(state.ui.pretend)) + '.</div><button class="btn slim ghost" data-act="pretend-off">Back to real today</button></div>';
     }
     if (!storageOk) {
-      h += '<div class="note warn banner" role="status">' + ic('info', 20) + '<div class="grow">This browser is not letting the app save. Anything you log will be lost when you close it. Check you are not in private browsing.</div></div>';
+      h += '<div class="note warn banner">' + ic('info', 20) + '<div class="grow">This browser is not letting the app save. Anything you log will be lost when you close it. Check you are not in private browsing.</div></div>';
     }
     h += '<section aria-label="Training diary"><div class="diary-bar"><p class="wk" id="wk"></p>' +
       '<div class="seg" role="group" aria-label="Diary view">' +
@@ -809,7 +844,8 @@
   /* ----- Bifocal diary: today full size in the middle, narrow strips either side ----- */
   function sideCount() {
     var w = ($('#diary') || document.body).clientWidth || 328;
-    return clamp(Math.floor((w - 132) / 54 / 2), 1, 5);
+    var rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    return clamp(Math.floor((w - 8.25 * rem) / (3 * rem + 6) / 2), 0, 5);
   }
   function stripHtml(iso) {
     var r = range();
@@ -853,6 +889,7 @@
       h = '<div class="bifocal">' + h + '</div>';
     }
     host.innerHTML = h;
+    host.style.touchAction = hist ? 'pan-y' : 'none';
     if (dir && host.firstChild) { host.firstChild.classList.add(dir > 0 ? 'slide-l' : 'slide-r'); }
     var p = dayPlan(f);
     $('#wk').textContent = p.week != null ? 'Week ' + p.week + ' · ' + P.phases[p.phase].name : (p.kind === 'before' ? 'Starts ' + fmtDay(P.start) : 'Plan finished');
@@ -873,7 +910,7 @@
   }
   function setFocusDay(iso, dir) {
     var r = range();
-    if (iso < r.lo || iso > r.hi || iso === state.ui.focus) { shudder($('#diary').firstChild); return false; }
+    if (iso < r.lo || iso > r.hi || iso === state.ui.focus) { shudder($('#diary').firstChild); say(iso === state.ui.focus ? 'That is as far as the plan goes.' : 'That day is outside the plan.'); return false; }
     dir = dir || (iso > state.ui.focus ? 1 : -1);
     state.ui.focus = iso; state.ui.focusOn = today();
     T.msg = null;
@@ -914,10 +951,9 @@
       if (d.ax === 'x') {
         if (host.firstChild && !reduced()) { host.firstChild.style.transform = 'translateX(' + (dx * 0.5) + 'px)'; }
       } else {
-        /* Pull down on the days to open History; push up on History to go back */
-        if (state.ui.view === 'diary' && dy > 48) { d = null; setView('history'); return; }
-        if (state.ui.view === 'history' && dy < -48) { d = null; setView('diary'); return; }
-        if (d.touch) { window.scrollBy(0, d.ly - e.clientY); }
+        /* Pull down on the days, from the top of the page, to open History. History itself scrolls as normal. */
+        if (state.ui.view === 'diary' && dy > 64 && window.scrollY <= 0) { d = null; setView('history'); return; }
+        if (d.touch && state.ui.view === 'diary') { window.scrollBy(0, d.ly - e.clientY); }
         d.ly = e.clientY;
       }
     });
@@ -1004,7 +1040,7 @@
     var near = state.plan.chemo.filter(function (c) { var g = diffDays(P.race, c); return g >= 0 && g <= 7 && !state.plan.ack[c] && c >= t; });
     var nearNote = '';
     if (near.length) {
-      nearNote = '<div class="note warn" role="status">' + ic('info', 20) + '<div class="grow">' + esc(P.text.chemoNearRace) + ' <span class="small">(' + near.map(fmtDay).join(', ') + ')</span></div><button class="btn slim ghost" data-act="ack-chemo">Got it</button></div>';
+      nearNote = '<div class="note warn">' + ic('info', 20) + '<div class="grow">' + esc(P.text.chemoNearRace) + ' <span class="small">(' + near.map(fmtDay).join(', ') + ')</span></div><button class="btn slim ghost" data-act="ack-chemo">Got it</button></div>';
     }
     var spec = LOGGABLE[p.kind] && p.kind !== 'chemo' ? specFor(log ? log.kind : p.kind, p.phase, p.mins) : null;
     var eyebrow = (isT ? 'Today' : fmtDay(iso)) + (p.week != null ? ' · Week ' + p.week : '');
@@ -1021,7 +1057,7 @@
       btn = future ? '' : '<a class="btn" href="#/test/' + p.test + '">' + ic('clip') + (testSaved(p.test) ? 'Open the results' : state.tests[p.test] ? 'Carry on with the test' : 'Start the test') + '</a>';
     } else if (p.kind === 'chemo') {
       body = '<p>' + esc(P.text.chemo) + '</p>' + (log && log.status === 'done' ? '<p class="status st-done">' + ic('tick', 16) + 'Yoga logged</p>' : '');
-      btn = future ? '' : '<a class="btn ghost" href="#/session/' + iso + '">' + ic('leaf') + (log ? 'Open the yoga log' : 'Start 20 min yoga') + '</a>';
+      btn = future && !log ? '' : '<a class="btn ghost" href="#/session/' + iso + '">' + ic('leaf') + (log ? 'Open the yoga log' : 'Start 20 min yoga') + '</a>';
     } else if (p.kind === 'rest' || p.kind === 'off') {
       body = '<p>' + esc(p.kind === 'off' ? p.note : 'Rest day. Nothing planned.') + '</p>' + (p.weekNote ? '<p class="muted">' + esc(p.weekNote) + '</p>' : '');
     } else {
@@ -1038,7 +1074,7 @@
       if (p.note) { body += '<p class="muted">' + esc(p.note) + '</p>'; }
       if (p.away) { body += '<p class="muted">Away day.</p>'; }
       if (spec) { body += miniList(spec, iso); }
-      if (future) { body += '<p class="muted">Planned for ' + esc(fmtLong(iso)) + '. You can log it on the day.</p>'; }
+      if (future && !log) { body += '<p class="muted">Planned for ' + esc(fmtLong(iso)) + '. You can log it on the day.</p>'; }
       else {
         btn = '<a class="btn" href="#/session/' + iso + '">' + ic(KIND_ICON[p.kind]) +
           (st === 'done' ? 'Open the log' : st === 'progress' ? 'Carry on' : isT ? (p.kind === 'yoga' ? 'Start yoga' : 'Start session') : 'Log this session') + '</a>';
@@ -1058,11 +1094,11 @@
   function regionFeel() {
     var d = state.ui.draft, t = today(), h = '';
     if (T.msg && T.msg.r === 'feel') { h += note(T.msg.kind || 'ok', esc(T.msg.text), T.msg.kind === 'warn' ? 'info' : 'lock'); }
-    h += '<div><p class="field-l" id="fl-feel">How do you feel right now?</p><div class="faces" role="radiogroup" aria-labelledby="fl-feel">' + FEEL.map(function (w, i) {
-      return '<button class="face" role="radio" data-act="feel" data-v="' + (i + 1) + '" aria-checked="' + (d.feeling === i + 1) + '">' + face(i + 1) + '<span>' + w + '</span></button>';
+    h += '<div><p class="field-l" id="fl-feel">How do you feel right now?</p><div class="faces" role="group" aria-labelledby="fl-feel">' + FEEL.map(function (w, i) {
+      return '<button class="face" data-act="feel" data-v="' + (i + 1) + '" aria-pressed="' + (d.feeling === i + 1) + '">' + face(i + 1) + '<span>' + w + '</span></button>';
     }).join('') + '</div></div>';
-    h += '<div><p class="field-l" id="fl-en">Energy <small>1 is empty, 5 is full</small></p><div class="picks" role="radiogroup" aria-labelledby="fl-en">' + [1, 2, 3, 4, 5].map(function (n) {
-      return '<button class="pick" role="radio" data-act="energy" data-v="' + n + '" aria-checked="' + (d.energy === n) + '">' + n + '</button>';
+    h += '<div><p class="field-l" id="fl-en">Energy <small>1 is empty, 5 is full</small></p><div class="picks" role="group" aria-labelledby="fl-en">' + [1, 2, 3, 4, 5].map(function (n) {
+      return '<button class="pick" data-act="energy" data-v="' + n + '" aria-pressed="' + (d.energy === n) + '"><span class="vh">Energy </span>' + n + '</button>';
     }).join('') + '</div></div>';
     h += '<button class="row" data-act="feel-note">' + ic('pen', 20) + '<span class="rl">Note<small>Optional</small></span><span class="rv ' + (d.text ? 'text' : 'empty') + '">' + (d.text ? esc(d.text.length > 60 ? d.text.slice(0, 60) + '...' : d.text) : 'Add') + '</span></button>';
     h += '<button class="btn" data-act="feel-save">Save entry</button>';
@@ -1126,10 +1162,10 @@
   }
   function exDone(e) { return e.sets.length > 0 && e.sets.every(function (s) { return s.done; }); }
   function viewSession(iso) {
-    var L = logFor(iso), spec = specFor(L.kind, L.phase, L.mins), h = '';
+    var L = mendLog(logFor(iso), iso), spec = specFor(L.kind, L.phase, L.mins), h = '';
     var exBlocks = spec.blocks.filter(function (b) { return b.t === 'ex'; });
     var doneN = exBlocks.filter(function (b) { return exDone(L.ex[b.id]); }).length;
-    h += screenHead(spec.title, fmtLong(iso) + (L.week != null ? ' · Week ' + L.week + ' · ' + P.phases[L.phase].name : ''));
+    h += screenHead(spec.title, fmtLong(iso) + (L.week != null && P.phases[L.phase] ? ' · Week ' + L.week + ' · ' + P.phases[L.phase].name : ''));
     if (exBlocks.length) {
       h += '<p class="small muted" id="ex-count">' + doneN + ' of ' + exBlocks.length + ' done</p><div class="prog-line" role="progressbar" aria-labelledby="ex-count" aria-valuemin="0" aria-valuemax="' + exBlocks.length + '" aria-valuenow="' + doneN + '"><i style="width:' + (100 * doneN / exBlocks.length) + '%"></i></div>';
     }
@@ -1164,7 +1200,7 @@
     if (T.msg && T.msg.r === 'finish') { h += '<div style="margin-top:12px">' + note('warn', esc(T.msg.text)) + '</div>'; }
     h += '<div class="sticky-foot"><button class="btn" data-act="finish">' + ic('tick') + (L.status === 'done' ? 'Save changes' : 'Save session') + '</button></div>';
     if (state.sessions[iso]) {
-      h += T.confirm === 'log' ? '<div class="note warn" role="status"><div class="grow">Clear everything logged for this day?<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="log-del">Clear it</button><button class="btn slim quiet" data-act="log-keep">Keep it</button></div></div></div>'
+      h += T.confirm === 'log' ? '<div class="note warn"><div class="grow">Clear everything logged for this day?<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="log-del">Clear it</button><button class="btn slim quiet" data-act="log-keep">Keep it</button></div></div></div>'
         : '<button class="link-btn small" data-act="log-ask">Clear this log</button>';
     }
     return h;
@@ -1246,7 +1282,7 @@
   function viewTest(id) {
     var def = testDef(id), t = testRec(id), h = screenHead(def.name, 'Take your time. Everything saves as you go.');
     h += '<div class="cards">';
-    if (T.msg && T.msg.r === 'test') { h += note('ok', esc(T.msg.text)); }
+    if (T.msg && T.msg.r === 'test') { h += note(T.msg.kind || 'ok', esc(T.msg.text)); }
     h += '<div class="card"><div class="card-pad"><div class="rows">' + rowBtn('t-date', 'Date', '', fmtDay(t.date), '') + '</div>' +
       '<h3 class="sub-h">Body</h3><div class="rows">' + P.testBody.map(function (f) {
         return rowBtn('tf', f.label, f.id === 'weight' || f.id === 'rhr' ? 'Always private' : '', t[f.id] != null ? num(t[f.id]) : null, f.unit, ' data-f="' + f.id + '"');
@@ -1301,7 +1337,7 @@
       rowBtn('pretend', 'Pretend today is', '', state.ui.pretend ? fmtDay(state.ui.pretend) : null, '') + '</div>' +
       (state.ui.pretend ? '<button class="btn ghost" data-act="pretend-off">Back to real today</button>' : '') + '</div></div>';
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Your data</h3><p class="muted small">Everything is saved on this device only.</p>' +
-      (T.confirm === 'clear' ? '<div class="note warn" role="status"><div class="grow">Clear every session, test and diary entry on this device? This cannot be undone.<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="clear-yes">Clear it all</button><button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
+      (T.confirm === 'clear' ? '<div class="note warn"><div class="grow">Clear every session, test and diary entry on this device? This cannot be undone.<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="clear-yes">Clear it all</button><button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
         : '<button class="btn ghost" data-act="clear-ask">Clear all data</button>') + '</div></div>';
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">About</h3><p>26.2 Rounds, version ' + VERSION + '.</p><p class="muted small">This app records what happened. It is not medical advice. If you are worried, call 111 or your chemo helpline.</p></div></div>';
     h += '</div>';
@@ -1325,7 +1361,7 @@
       document.title = '26.2 Rounds';
       m.innerHTML = '<div class="cards"><div class="card"><div class="card-pad"><h2 tabindex="-1">This screen would not open</h2><p>Something in the saved data is stopping it. Nothing has been deleted.</p>' +
         (route.name !== 'today' ? '<a class="btn" href="#/">Back to today</a>' : '') +
-        (T.confirm === 'clear' ? '<div class="note warn" role="status"><div class="grow">Clear every session, test and diary entry on this device? This cannot be undone.<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="clear-yes">Clear it all</button><button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
+        (T.confirm === 'clear' ? '<div class="note warn"><div class="grow">Clear every session, test and diary entry on this device? This cannot be undone.<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="clear-yes">Clear it all</button><button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
           : '<button class="btn ghost" data-act="clear-ask">Clear all data</button>') + '</div></div></div>';
     }
   }
@@ -1353,6 +1389,8 @@
       history.replaceState(null, '', location.pathname + location.search + '#/');
     }
     seen.clear(); counted.clear();
+    /* An untouched session is rebuilt each visit, so a change in Settings shows straight away */
+    T.drafts = {};
     T.confirm = null; T.openEx = null;
     if (T.msg && !(route.name === 'today' && T.msg.r === 'session')) { T.msg = null; }
     render(true);
@@ -1371,6 +1409,7 @@
   function testField(id) { return P.testBody.concat(P.testItems).filter(function (f) { return f.id === id; })[0]; }
 
   var A = {
+    'skip': function () { var t = $('#main h2') || $('#main'); t.focus(); },
     /* tools */
     'tool-x': function () { closeTool(); },
     'tool-ok': function () { toolOk(); },
@@ -1382,13 +1421,18 @@
 
     /* today */
     'view': function (el) { setView(el.dataset.v); },
-    'histn': function (el) { state.ui.histN = +el.dataset.n; save(); paintDiary(); },
+    'histn': function (el) { var n = +el.dataset.n; state.ui.histN = n; save(); paintDiary(); focusKey('act=histn|n=' + n); say(n + ' days shown.'); },
     'step': function (el) { stepDay(+el.dataset.n); },
-    'goto-today': function (el) { if (state.ui.focus === today()) { shudder(el); } else { setFocusDay(today()); } },
+    'goto-today': function (el) { if (state.ui.focus === today()) { shudder(el); say('Already on today.'); } else { setFocusDay(today()); } },
     'focus': function (el) { setFocusDay(el.dataset.iso); },
     'region': function (el) { openRegion(el.dataset.r); },
     'ack-chemo': function () { state.plan.chemo.forEach(function (c) { var g = diffDays(P.race, c); if (g >= 0 && g <= 7) { state.plan.ack[c] = true; } }); save(); paintRegion('session'); },
-    'pretend-off': function () { state.ui.pretend = null; state.ui.focus = null; save(); refresh(); },
+    'pretend-off': function () {
+      state.ui.pretend = null; state.ui.focus = null; T.drafts = {}; save();
+      flash('settings', 'Back to real today.');
+      refresh();
+      if (!focusKey('act=pretend')) { var hd = $('#main h2'); if (hd) { hd.focus({ preventScroll: true }); } }
+    },
 
     /* how I feel */
     'feel': function (el) { state.ui.draft.feeling = +el.dataset.v; T.msg = null; save(); paintRegion('feel'); },
@@ -1396,19 +1440,19 @@
     'feel-note': function () { openText({ title: 'Diary note', label: 'How is it going?', value: state.ui.draft.text, max: 1000, onOk: function (v) { state.ui.draft.text = v; save(); } }); },
     'feel-save': function (el) {
       var d = state.ui.draft;
-      if (!d.feeling) { shudder(el); T.msg = { r: 'feel', kind: 'warn', text: 'Pick a face first.' }; paintRegion('feel'); return; }
+      if (!d.feeling) { shudder(el); flash('feel', 'Pick a face first.', 'warn'); paintRegion('feel'); return; }
       state.diary.push({ id: 'd' + Date.now(), date: today(), time: timeNow(), feeling: d.feeling, energy: d.energy, text: d.text, shared: false });
       state.ui.draft = { feeling: null, energy: null, text: '' };
-      T.msg = { r: 'feel', text: 'Entry saved. Private.' };
+      flash('feel', 'Entry saved. Private.');
       save(); paintRegion('feel'); paintSlices();
-      say('Entry saved. Private.');
     },
     'entry-ask': function (el) { T.confirm = 'entry:' + el.dataset.id; paintRegion('feel'); focusKey('act=entry-keep|id=' + el.dataset.id); },
-    'entry-keep': function () { T.confirm = null; paintRegion('feel'); },
+    'entry-keep': function (el) { var id = el.dataset.id; T.confirm = null; paintRegion('feel'); focusKey('act=entry-ask|id=' + id); },
     'entry-del': function (el) {
       state.diary = state.diary.filter(function (e) { return e.id !== el.dataset.id; });
-      T.confirm = null; T.msg = { r: 'feel', text: 'Entry deleted.' };
+      T.confirm = null; flash('feel', 'Entry deleted.');
       save(); paintRegion('feel'); paintSlices();
+      focusKey('act=feel-save');
     },
 
     /* session logging */
@@ -1438,7 +1482,7 @@
       openTimer({
         title: title, target: x.b.lo,
         slot: { get: function () { return x.L.timers[key]; }, set: function (v) { if (v) { x.L.timers[key] = v; } else { delete x.L.timers[key]; } commit(route.iso); } },
-        type: function () { openKeypad({ title: title, cue: 'SECS', unit: 'sec', value: s.s, max: 3600, onOk: saveSecs }); },
+        type: function () { openKeypad({ title: title, cue: 'SECS', unit: 'sec', value: s.s, max: 3600, onOk: function (v) { delete x.L.timers[key]; saveSecs(v); } }); },
         onOk: saveSecs
       });
     },
@@ -1450,7 +1494,7 @@
       } });
     },
     'addset': function (el) { var x = exRef(el), last = x.e.sets[x.e.sets.length - 1], c = JSON.parse(JSON.stringify(last)); c.done = false; x.e.sets.push(c); afterSet(x); refresh(); },
-    'rmset': function (el) { var x = exRef(el); if (x.e.sets.length < 2) { shudder(el); return; } x.e.sets.pop(); afterSet(x); refresh(); },
+    'rmset': function (el) { var x = exRef(el); if (x.e.sets.length < 2) { shudder(el); return; } x.e.sets.pop(); delete x.L.timers[x.id + ':' + x.e.sets.length]; afterSet(x); refresh(); },
     'p-mins': function () {
       var L = logFor(route.iso);
       openKeypad({ title: 'Time pushed', cue: 'MINS', unit: 'min', value: L.push.secs ? Math.round(L.push.secs / 60) : null, max: 600, onOk: function (v) { L.push.secs = v * 60; delete L.timers.push; commit(route.iso); } });
@@ -1478,20 +1522,19 @@
     'w-note': function () { var L = logFor(route.iso); openText({ title: 'Session note', label: 'Anything worth remembering?', value: L.note, max: 600, onOk: function (v) { L.note = v; commit(route.iso); } }); },
     'finish': function (el) {
       var L = logFor(route.iso), firstEver = totalDone() === 0;
-      if (!logHasContent(L)) { shudder(el); T.msg = { r: 'finish', text: L.push ? 'Add the time you pushed, then save.' : 'Nothing is ticked yet. Tick what you did, then save.' }; refresh(); return; }
+      if (!logHasContent(L)) { shudder(el); flash('finish', L.push ? 'Add the time you pushed, then save.' : L.yoga ? 'Add the time you did, then save.' : 'Nothing is ticked yet. Tick what you did, then save.'); refresh(); return; }
       var was = L.status;
       L.status = 'done'; L.doneAt = L.doneAt || Date.now();
       commit(route.iso);
       state.ui.focus = route.iso <= today() ? route.iso : today(); state.ui.focusOn = today(); state.ui.region = 'session'; save();
-      T.msg = { r: 'session', text: was === 'done' ? 'Changes saved.' : (firstEver ? 'First session saved. Nice work.' : 'Session saved. Nice work.') };
-      say(T.msg.text);
+      flash('session', was === 'done' ? 'Changes saved.' : (firstEver ? 'First session saved. Nice work.' : 'Session saved. Nice work.'));
       go('#/');
     },
     'log-ask': function () { T.confirm = 'log'; refresh(); focusKey('act=log-keep'); },
-    'log-keep': function () { T.confirm = null; refresh(); },
+    'log-keep': function () { T.confirm = null; refresh(); focusKey('act=log-ask'); },
     'log-del': function () {
       delete state.sessions[route.iso]; delete T.drafts[route.iso]; save();
-      T.msg = { r: 'session', text: 'Log cleared.' };
+      flash('session', 'Log cleared.');
       go('#/');
     },
 
@@ -1499,7 +1542,7 @@
     't-date': function () { var id = route.id; openDate({ title: 'Test date', value: testRec(id).date, min: addDays(P.start, -14), max: P.race, onOk: function (v) { setTest(id, function (t) { t.date = v; }); } }); },
     'tf': function (el) {
       var id = route.id, f = testField(el.dataset.f), t = testRec(id);
-      function put(v) { setTest(id, function (r) { r[f.id] = v; }); }
+      function put(v) { setTest(id, function (r) { r[f.id] = v; if (r.timers) { delete r.timers[f.id]; } }); }
       function typeIt() { openKeypad({ title: f.label, cue: f.cue, unit: f.unit, value: t[f.id], dec: f.dec, max: f.max, onOk: put }); }
       if (f.scale) { openScale({ title: f.label, value: t[f.id], min: f.scale[0], max: f.scale[1], low: EFFORT.low, high: EFFORT.high, onOk: put }); }
       else if (f.timed) {
@@ -1517,11 +1560,10 @@
     't-notes': function () { var id = route.id; openText({ title: 'Test notes', label: 'Anything to remember about this test?', value: testRec(id).notes, max: 800, onOk: function (v) { setTest(id, function (r) { r.notes = v; }); } }); },
     't-save': function (el) {
       var id = route.id, t = testRec(id), any = P.testBody.concat(P.testItems).some(function (f) { return t[f.id] != null; });
-      if (!any) { shudder(el); T.msg = { r: 'test', text: 'Nothing entered yet. Tap a row to add a result.' }; refresh(); return; }
+      if (!any) { shudder(el); flash('test', 'Nothing entered yet. Tap a row to add a result.', 'warn'); refresh(); return; }
       var first = !t.saved;
       setTest(id, function (r) { r.saved = true; r.savedAt = r.savedAt || Date.now(); });
-      T.msg = { r: 'test', text: first ? testDef(id).name + ' saved. Nice work.' : 'Changes saved.' };
-      say(T.msg.text);
+      flash('test', first ? testDef(id).name + ' saved. Nice work.' : 'Changes saved.');
       refresh();
       var card = $('#main .note.ok'); if (card) { card.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' }); }
     },
@@ -1542,8 +1584,8 @@
       var id = T.daybookPhase || exportPhaseDefault(), name = '26-2-rounds-' + id + '-daybook.txt';
       deliverFile(name, daybookText(id), function (ok) {
         if (ok === null) { return; }
-        T.msg = ok ? { r: 'daybook', text: 'File ready: ' + name + '. Add it in Daybook, then check what it read before you tick Add.' }
-          : { r: 'daybook', kind: 'warn', text: 'This browser would not make the file. Try again in Safari or Chrome.' };
+        if (ok) { flash('daybook', 'File ready: ' + name + '. Add it in Daybook, then check what it read before you tick Add.'); }
+        else { flash('daybook', 'This browser would not make the file. Try again in Safari or Chrome.', 'warn'); }
         refresh();
       });
     },
@@ -1551,16 +1593,17 @@
     'pretend': function () {
       openDate({ title: 'Pretend today is', value: state.ui.pretend || realToday(), min: addDays(P.start, -7), max: addDays(P.race, 7), onOk: function (v) {
         state.ui.pretend = v === realToday() ? null : v; state.ui.focus = null; save();
-        T.msg = { r: 'settings', text: state.ui.pretend ? 'The app now thinks it is ' + fmtLong(v) + '.' : 'Back to real today.' };
+        flash('settings', state.ui.pretend ? 'The app now thinks it is ' + fmtLong(v) + '.' : 'Back to real today.');
       } });
     },
     'clear-ask': function () { T.confirm = 'clear'; refresh(); focusKey('act=clear-no'); },
-    'clear-no': function () { T.confirm = null; refresh(); },
+    'clear-no': function () { T.confirm = null; refresh(); focusKey('act=clear-ask'); },
     'clear-yes': function () {
       state = fresh(); T.drafts = {}; T.testDrafts = {}; T.confirm = null; save();
       try { localStorage.removeItem(KEY + '.damaged'); } catch (e) { /* nothing more to do */ }
-      T.msg = { r: 'settings', text: 'All data cleared.' };
+      flash('settings', 'All data cleared.');
       refresh();
+      focusKey('act=clear-ask');
     }
   };
 
@@ -1579,6 +1622,7 @@
     if (!tool) { return; }
     if (e.key === 'Escape') { e.preventDefault(); closeTool(); return; }
     if (e.key === 'Tab') {
+      tool.tabbed = true;
       var f = $$('#tool button, #tool textarea, #tool input').filter(function (x) { return !x.disabled && x.offsetParent !== null; });
       if (!f.length) { return; }
       var first = f[0], last = f[f.length - 1];
