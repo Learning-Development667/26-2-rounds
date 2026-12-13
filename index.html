@@ -12,9 +12,9 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="images/ribbon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" crossorigin media="print" onload="this.media='all'">
 <style>
 /* ---------- Tokens ---------- */
 :root {
@@ -41,7 +41,6 @@
   --shadow: 0 6px 24px rgba(46, 26, 71, .10);
   --t: 250ms;
 }
-@property --ang { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
 
 /* ---------- Base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
@@ -72,7 +71,7 @@ img { max-width: 100%; }
 .small { font-size: .9375rem; }
 
 /* ---------- Shell ---------- */
-#app { max-width: 600px; margin: 0 auto; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: var(--bg); transition: filter var(--t); }
+#app { max-width: 600px; margin: 0 auto; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: var(--bg); }
 .top { background: var(--deep); color: #FFFFFF; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; padding-top: calc(10px + env(safe-area-inset-top)); }
 .brand { display: flex; align-items: center; gap: 10px; color: #FFFFFF; text-decoration: none; margin-right: auto; min-height: 48px; border-radius: 12px; }
 .brand h1 { color: #FFFFFF; font-size: 1.5rem; letter-spacing: .01em; }
@@ -217,9 +216,12 @@ main { flex: 1; padding: 14px 16px 28px; }
 .region-pad { padding: 4px 16px 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 
 /* ---------- Hero card and laser border ---------- */
-.laser { position: relative; border-radius: 22px; padding: 3px; background: conic-gradient(from var(--ang), var(--pcuk), #D9C2FF 22%, var(--pcuk) 45%, #B98CFF 70%, var(--pcuk)); animation: laser 7s linear infinite; }
-@keyframes laser { to { --ang: 360deg; } }
-.laser-in { background: var(--surface); border-radius: 19px; padding: 16px; }
+.laser { position: relative; border-radius: 22px; padding: 3px; background: var(--pcuk); overflow: hidden; isolation: isolate; }
+.laser::before { content: ''; position: absolute; z-index: -1; left: 50%; top: 50%; width: var(--d, 900px); height: var(--d, 900px); margin: calc(var(--d, 900px) / -2) 0 0 calc(var(--d, 900px) / -2); background: conic-gradient(var(--pcuk), #D9C2FF 22%, var(--pcuk) 45%, #B98CFF 70%, var(--pcuk)); animation: laser 7s linear infinite; }
+@keyframes laser { to { transform: rotate(360deg); } }
+.region:not(.open) .laser::before { animation: none; }
+body.tooling .laser::before { animation-play-state: paused; }
+.laser-in { position: relative; background: var(--surface); border-radius: 19px; padding: 16px; }
 .plain-card { background: var(--surface); border: 2px solid var(--line); border-radius: 22px; padding: 16px; }
 .hero { display: grid; gap: 10px; }
 .eyebrow { font-weight: 600; font-size: .9375rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
@@ -338,9 +340,6 @@ button.row:active { transform: scale(.98); }
 body.tooling { overflow: hidden; }
 body.tooling #app { filter: blur(9px); }
 #tool { position: fixed; inset: 0; z-index: 20; background: rgba(244, 239, 250, .86); display: flex; justify-content: center; overflow-y: auto; animation: tool-in var(--t) ease-out; }
-@supports ((backdrop-filter: blur(4px)) or (-webkit-backdrop-filter: blur(4px))) {
-  #tool { -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
-}
 @keyframes tool-in { from { opacity: 0; } to { opacity: 1; } }
 .tool-in { width: 100%; max-width: 460px; min-height: 100%; padding: calc(14px + env(safe-area-inset-top)) 18px calc(18px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; animation: tool-up var(--t) ease-out; }
 @keyframes tool-up { from { transform: translateY(16px); } to { transform: none; } }
@@ -387,7 +386,7 @@ body.tooling #app { filter: blur(9px); }
 /* ---------- Reduced motion: no movement, instant or fade-only ---------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; transition-delay: 0ms !important; scroll-behavior: auto !important; }
-  .laser { animation: none !important; }
+  .laser::before { animation: none !important; }
   .shudder { animation: none !important; outline: 3px solid var(--red); outline-offset: 2px; }
   .btn:active, .key:active, .tick:active, .val:active, .day:active, .cell:active, .face:active, .pick:active, .chip:active { transform: none; }
 }
@@ -424,7 +423,7 @@ body.tooling #app { filter: blur(9px); }
 <div id="tool" hidden></div>
 <div id="live" class="vh" aria-live="polite" role="status"></div>
 <noscript><p style="padding:24px">26.2 Rounds needs JavaScript switched on to work.</p></noscript>
-<script src="content/plan.js?v=0.1.4"></script>
-<script src="js/scripts.js?v=0.1.4"></script>
+<script src="content/plan.js?v=0.1.5"></script>
+<script src="js/scripts.js?v=0.1.5"></script>
 </body>
 </html>

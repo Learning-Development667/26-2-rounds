@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.1.4';
+  var VERSION = '0.1.5';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 1;
@@ -556,7 +556,7 @@
   function stagger(root) {
     var i = 0;
     $$('[data-sid]', root).forEach(function (el) {
-      if (seen.has(el.dataset.sid)) { return; }
+      if (seen.has(el.dataset.sid) || el.closest('.region:not(.open)')) { return; }
       seen.add(el.dataset.sid);
       el.classList.add('in');
       el.style.setProperty('--i', i++);
@@ -565,7 +565,7 @@
   function countUp(root) {
     $$('[data-count]', root).forEach(function (el) {
       var to = +el.dataset.count, key = el.dataset.ck || '';
-      if (!to || reduced() || counted.has(key)) { el.textContent = to; return; }
+      if (!to || reduced() || counted.has(key) || el.closest('.region:not(.open)')) { el.textContent = to; return; }
       counted.add(key);
       var t0 = null, span = 800;
       el.textContent = '0';
@@ -577,6 +577,18 @@
       }
       requestAnimationFrame(step);
     });
+  }
+  /* The laser border is a rotating square behind the card. Keep it just big enough to cover the card's diagonal. */
+  var laserRO = window.ResizeObserver ? new ResizeObserver(function (list) {
+    list.forEach(function (en) {
+      var el = en.target, w = el.offsetWidth, h = el.offsetHeight;
+      if (w && h) { el.style.setProperty('--d', (Math.ceil(Math.sqrt(w * w + h * h)) + 8) + 'px'); }
+    });
+  }) : null;
+  function watchLasers() {
+    if (!laserRO) { return; }
+    laserRO.disconnect();
+    $$('.laser').forEach(function (el) { laserRO.observe(el); });
   }
   function fillRings(root) {
     requestAnimationFrame(function () {
@@ -743,10 +755,22 @@
     var iv = null, hit = false, lock = null, lim = o.down || o.cap || 0;
     function el() { return st.acc + (st.t0 ? (Date.now() - st.t0) / 1000 : 0); }
     function put() { if (o.slot) { o.slot.set(st.t0 || st.acc ? { t0: st.t0, acc: st.acc } : null); } }
+    var wanted = false, asking = false;
     function wake(on) {
-      if (on && navigator.wakeLock && !lock) { navigator.wakeLock.request('screen').then(function (l) { lock = l; }).catch(function () { /* fine */ }); }
-      if (!on && lock) { try { lock.release(); } catch (e) { /* fine */ } lock = null; }
+      wanted = !!on;
+      if (wanted && navigator.wakeLock && !lock && !asking && !document.hidden) {
+        asking = true;
+        navigator.wakeLock.request('screen').then(function (l) {
+          asking = false;
+          if (!wanted) { try { l.release(); } catch (e) { /* fine */ } return; }
+          lock = l;
+          /* The browser drops the lock when the app is hidden */
+          l.addEventListener('release', function () { if (lock === l) { lock = null; } });
+        }).catch(function () { asking = false; });
+      }
+      if (!wanted && lock) { try { lock.release(); } catch (e) { /* fine */ } lock = null; }
     }
+    function seenAgain() { if (!document.hidden && wanted) { wake(true); } }
     function tick(on) { clearInterval(iv); iv = on ? setInterval(paint, 250) : null; wake(on); }
     function paint() {
       var e = el(), d = $('#tm-d'), go = $('#tm-go'), sub = $('#tm-sub');
@@ -771,8 +795,8 @@
         '<button class="btn tm-go" id="tm-go" data-act="tm-go" data-first>Start</button>' +
         '<div class="btn-row"><button class="btn quiet slim" data-act="tm-reset">Reset</button>' +
         (o.type ? '<button class="btn quiet slim" data-act="tm-type">Type it instead</button>' : '') + '</div>',
-      onMount: function () { paint(); if (st.t0) { tick(true); } },
-      onClose: function () { clearInterval(iv); wake(false); },
+      onMount: function () { document.addEventListener('visibilitychange', seenAgain); paint(); if (st.t0) { tick(true); } },
+      onClose: function () { document.removeEventListener('visibilitychange', seenAgain); clearInterval(iv); wake(false); },
       go: function () {
         toolHint('');
         if (st.t0) { st.acc = el(); st.t0 = null; tick(false); }
@@ -890,6 +914,8 @@
     }
     host.innerHTML = h;
     host.style.touchAction = hist ? 'pan-y' : 'none';
+    /* Browsers that know pan-down scroll the page themselves; the rest ignore this line and keep 'none' */
+    if (!hist) { host.style.touchAction = 'pan-down'; }
     if (dir && host.firstChild) { host.firstChild.classList.add(dir > 0 ? 'slide-l' : 'slide-r'); }
     var p = dayPlan(f);
     $('#wk').textContent = p.week != null ? 'Week ' + p.week + ' · ' + P.phases[p.phase].name : (p.kind === 'before' ? 'Starts ' + fmtDay(P.start) : 'Plan finished');
@@ -953,7 +979,7 @@
       } else {
         /* Pull down on the days, from the top of the page, to open History. History itself scrolls as normal. */
         if (state.ui.view === 'diary' && dy > 64 && window.scrollY <= 0) { d = null; setView('history'); return; }
-        if (d.touch && state.ui.view === 'diary') { window.scrollBy(0, d.ly - e.clientY); }
+        if (d.touch && state.ui.view === 'diary' && !(host.style.touchAction === 'pan-down' && e.clientY < d.ly)) { window.scrollBy(0, d.ly - e.clientY); }
         d.ly = e.clientY;
       }
     });
@@ -995,7 +1021,7 @@
     if (!host) { return; }
     var key = host.contains(document.activeElement) ? keyOf(document.activeElement) : null;
     host.innerHTML = id === 'session' ? regionSession() : id === 'feel' ? regionFeel() : id === 'progress' ? regionProgress() : regionSupporters();
-    stagger(host); countUp(host); fillRings(host);
+    stagger(host); countUp(host); fillRings(host); watchLasers();
     if (key) { focusKey(key, host); }
   }
   function paintSlices() {
@@ -1662,6 +1688,6 @@
   $('#ver').textContent = 'Version ' + VERSION;
   navigate();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () { /* offline support is a bonus */ }); });
+    navigator.serviceWorker.register('sw.js').catch(function () { /* offline support is a bonus */ });
   }
 })();
