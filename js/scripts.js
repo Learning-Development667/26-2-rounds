@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.1.0';
+  var VERSION = '0.1.1';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 1;
@@ -743,21 +743,21 @@
     var w = ($('#diary') || document.body).clientWidth || 328;
     return clamp(Math.floor((w - 132) / 54 / 2), 1, 5);
   }
-  function dayLabel(p, st) { return fmtLong(p.iso) + '. ' + p.title + '. ' + STATUS_WORD[st] + '.' + (p.iso === today() ? ' Today.' : ''); }
   function stripHtml(iso) {
     var r = range();
     if (iso < r.lo || iso > r.hi) { return '<span class="strip" aria-hidden="true"></span>'; }
     var p = dayPlan(iso), st = dayStatus(p), d = toDate(iso);
-    return '<button class="day strip st-' + st + (iso === today() ? ' is-today' : '') + '" data-act="focus" data-iso="' + iso + '" aria-label="' + esc(dayLabel(p, st)) + '">' +
-      '<span class="dw">' + WD3[p.dow].toUpperCase() + '</span><span class="dn">' + d.getUTCDate() + '</span>' +
+    return '<button class="day strip st-' + st + (iso === today() ? ' is-today' : '') + '" data-act="focus" data-iso="' + iso + '">' +
+      '<span class="dw">' + WD3[p.dow] + '</span> <span class="dn">' + d.getUTCDate() + '</span> ' +
+      '<span class="vh">' + MO[d.getUTCMonth()] + '. ' + esc(p.title) + '. ' + STATUS_WORD[st] + '.' + (iso === today() ? ' Today.' : '') + '</span>' +
       '<span class="di">' + ic(statusIcon(p, st), 20) + '</span><span class="bar"></span></button>';
   }
   function focusHtml(iso) {
     var p = dayPlan(iso), st = dayStatus(p), d = toDate(iso), isT = iso === today();
-    return '<button class="day focus-day st-' + st + (isT ? ' is-today' : '') + '" data-act="region" data-r="session" data-fd="1" aria-label="' + esc(dayLabel(p, st)) + ' Show the session.">' +
-      '<span class="dw">' + (isT ? 'Today' : WD[p.dow]) + '</span><span class="dn">' + d.getUTCDate() + '</span><span class="dm">' + MO3[d.getUTCMonth()] + '</span>' +
-      '<span class="dt"><span class="di">' + ic(statusIcon(p, st), 18) + '</span>' + esc(p.short) + '</span>' +
-      '<span class="ds">' + statusPill(p, st) + '</span><span class="bar"></span></button>';
+    return '<button class="day focus-day st-' + st + (isT ? ' is-today' : '') + '" data-act="region" data-r="session" data-fd="1">' +
+      '<span class="dw">' + (isT ? 'Today<span class="vh">, ' + WD[p.dow] + '</span>' : WD[p.dow]) + '</span> <span class="dn">' + d.getUTCDate() + '</span> <span class="dm">' + MO3[d.getUTCMonth()] + '</span> ' +
+      '<span class="dt"><span class="di">' + ic(statusIcon(p, st), 18) + '</span>' + esc(p.short) + '</span> ' +
+      '<span class="ds">' + statusPill(p, st) + '</span><span class="vh">. Show the session.</span><span class="bar"></span></button>';
   }
   function historyHtml() {
     var f = state.ui.focus, n = state.ui.histN, t = today(), r = range();
@@ -766,8 +766,9 @@
       iso = addDays(start, i);
       if (iso < r.lo || iso > r.hi) { cells += '<span class="cell out" aria-hidden="true"><span class="dn">' + toDate(iso).getUTCDate() + '</span></span>'; continue; }
       p = dayPlan(iso); st = dayStatus(p);
-      cells += '<button class="cell st-' + st + (iso === t ? ' is-today' : '') + (iso === f ? ' is-focus' : '') + '" data-act="focus" data-iso="' + iso + '" aria-pressed="' + (iso === f) + '" aria-label="' + esc(dayLabel(p, st)) + '">' +
-        '<span class="dn">' + toDate(iso).getUTCDate() + '</span><span class="di">' + ic(statusIcon(p, st), 18) + '</span><span class="bar"></span></button>';
+      cells += '<button class="cell st-' + st + (iso === t ? ' is-today' : '') + (iso === f ? ' is-focus' : '') + '" data-act="focus" data-iso="' + iso + '" aria-pressed="' + (iso === f) + '">' +
+        '<span class="vh">' + WD[p.dow] + '</span> <span class="dn">' + toDate(iso).getUTCDate() + '</span> <span class="vh">' + MO[toDate(iso).getUTCMonth()] + '. ' + esc(p.title) + '. ' + STATUS_WORD[st] + '.' + (iso === t ? ' Today.' : '') + '</span>' +
+        '<span class="di">' + ic(statusIcon(p, st), 18) + '</span><span class="bar"></span></button>';
     }
     return '<div class="hist"><div class="hist-head" aria-hidden="true">' + WD3.map(function (w) { return '<span>' + w + '</span>'; }).join('') + '</div><div class="hist-grid">' + cells + '</div></div>';
   }
@@ -1121,11 +1122,11 @@
     h += '<ol class="sets">' + e.sets.map(function (s, i) {
       var lab = (e.sets.length > 1 ? 'Set ' + (i + 1) + ' ' : ''), row;
       if (b.mode === 'timed') {
-        row = '<button class="val" data-act="secs" data-ex="' + b.id + '" data-i="' + i + '" aria-label="' + lab + 'time: ' + clock(s.s) + '. Open the timer">' + ic('timer', 20) + clock(s.s) + '</button>';
+        row = '<button class="val" data-act="secs" data-ex="' + b.id + '" data-i="' + i + '">' + ic('timer', 20) + '<span class="vh">' + lab + '</span>' + clock(s.s) + '<span class="vh">. Open the timer</span></button>';
       } else {
-        row = '<button class="val" data-act="reps" data-ex="' + b.id + '" data-i="' + i + '" aria-label="' + lab + b.unit + ': ' + s.r + '. Change">' + s.r + '<small>' + b.unit + '</small></button>';
+        row = '<button class="val" data-act="reps" data-ex="' + b.id + '" data-i="' + i + '"><span class="vh">' + lab + '</span>' + s.r + ' <small>' + b.unit + '</small><span class="vh">. Change</span></button>';
         if (b.mode === 'db') {
-          row += '<button class="val' + (s.kg == null ? ' empty' : '') + '" data-act="kg" data-ex="' + b.id + '" data-i="' + i + '" aria-label="' + lab + 'weight: ' + (s.kg == null ? 'not set' : num(s.kg) + ' kilos') + '. Change">' + (s.kg == null ? 'kg' : num(s.kg) + '<small>kg</small>') + '</button>';
+          row += '<button class="val' + (s.kg == null ? ' empty' : '') + '" data-act="kg" data-ex="' + b.id + '" data-i="' + i + '"><span class="vh">' + lab + '</span>' + (s.kg == null ? '<span class="vh">weight not set, </span>kg' : num(s.kg) + ' <small>kg</small>') + '<span class="vh">. Change</span></button>';
         }
       }
       return '<li class="set' + (b.mode === 'db' ? '' : ' one') + (s.done ? ' done' : '') + '"><span class="set-n" aria-hidden="true">' + (i + 1) + '</span>' + row +
@@ -1187,7 +1188,7 @@
       var sub = f.sub || '';
       if (f.timed && t.timers && t.timers[f.id] && t.timers[f.id].t0) { sub = 'Timer running'; }
       var out = '<div class="row pair">' + rowBtn('tf', f.label, sub, shown, f.timed ? '' : (f.unit || ''), ' data-f="' + f.id + '"') +
-        '<button class="chip-btn col" data-act="tb" data-f="' + f.id + '" aria-label="Breathlessness after ' + esc(f.label.toLowerCase()) + ': ' + (t.breath[f.id] != null ? t.breath[f.id] : 'not set') + '"><span>Breath</span>' + (t.breath[f.id] != null ? '<b>' + t.breath[f.id] + '</b>' : '<span class="muted">0 to 10</span>') + '</button></div>';
+        '<button class="chip-btn col" data-act="tb" data-f="' + f.id + '"><span>Breath<span class="vh"> after ' + esc(f.label.toLowerCase()) + '</span></span>' + (t.breath[f.id] != null ? '<b>' + t.breath[f.id] + '</b>' : '<span class="muted">0 to 10</span>') + '</button></div>';
       if (f.style) {
         out += '<div class="seg" role="group" aria-label="Press-up style" style="align-self:start;justify-self:start"><button data-act="t-style" data-v="full" aria-pressed="' + (t.style === 'full') + '">Full</button><button data-act="t-style" data-v="bench" aria-pressed="' + (t.style === 'bench') + '">Hands on bench</button></div>';
       }

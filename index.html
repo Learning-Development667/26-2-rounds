@@ -30,6 +30,7 @@
   --amber: #8A5A00;
   --red: #A3262A;
   --line: #D9CCEA;
+  --edge: #8A76A6;
   --soft: #FBF8FE;
   --amber-fill: #F6E7C8;
   --done-fill: #DDEFE3;
@@ -167,7 +168,7 @@ main { flex: 1; padding: 14px 16px 28px; }
 #diary .st-done .bar { background: var(--done); }
 #diary .st-chemo .bar, #diary .st-optional .bar { background: var(--amber); }
 #diary .st-cancelled .bar, #diary .st-stopped .bar { background: var(--red); }
-#diary .st-rest .bar { background: #B9AFC6; }
+#diary .st-rest .bar { background: #8D819C; }
 #diary .st-missed .bar { background: transparent; box-shadow: inset 0 0 0 2px #8D819C; }
 .st-done .di { color: var(--done); }
 .st-chemo .di, .st-optional .di { color: var(--amber); }
@@ -227,11 +228,11 @@ main { flex: 1; padding: 14px 16px 28px; }
 
 /* ---------- How I feel ---------- */
 .faces { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-.face { min-height: 84px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: var(--soft); border: 2px solid var(--line); color: var(--purple); font-weight: 500; font-size: .9375rem; transition: transform 120ms, background var(--t), border-color var(--t); }
+.face { min-height: 84px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: var(--soft); border: 2px solid var(--edge); color: var(--purple); font-weight: 500; font-size: .9375rem; transition: transform 120ms, background var(--t), border-color var(--t); }
 .face:active, .pick:active { transform: scale(.94); }
 .face[aria-checked="true"] { background: var(--fill); border-color: var(--purple); border-width: 3px; color: var(--deep); font-weight: 600; }
 .picks { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-.pick { min-height: 52px; border-radius: 14px; background: var(--soft); border: 2px solid var(--line); font-family: var(--head); font-weight: 600; font-size: 1.25rem; color: var(--purple); transition: transform 120ms, background var(--t); }
+.pick { min-height: 52px; border-radius: 14px; background: var(--soft); border: 2px solid var(--edge); font-family: var(--head); font-weight: 600; font-size: 1.25rem; color: var(--purple); transition: transform 120ms, background var(--t); }
 .pick[aria-checked="true"] { background: var(--purple); border-color: var(--purple); color: #FFFFFF; }
 .field-l { font-weight: 600; color: var(--deep); margin-bottom: 6px; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .field-l small { font-weight: 400; color: var(--muted); font-size: .9375rem; }
@@ -274,16 +275,16 @@ main { flex: 1; padding: 14px 16px 28px; }
 .set { display: grid; grid-template-columns: 26px 1fr 1fr 56px; gap: 8px; align-items: center; }
 .set.one { grid-template-columns: 26px 1fr 56px; }
 .set-n { font-family: var(--head); font-weight: 600; color: var(--muted); text-align: center; }
-.val { min-height: 56px; border-radius: 14px; background: var(--soft); border: 2px solid var(--line); display: flex; align-items: baseline; justify-content: center; gap: 6px; padding: 8px 6px; font-family: var(--head); font-weight: 600; font-size: 1.5rem; color: var(--deep); font-variant-numeric: tabular-nums; transition: transform 120ms, background var(--t), border-color var(--t); }
+.val { min-height: 56px; border-radius: 14px; background: var(--soft); border: 2px solid var(--edge); display: flex; align-items: baseline; justify-content: center; gap: 6px; padding: 8px 6px; font-family: var(--head); font-weight: 600; font-size: 1.5rem; color: var(--deep); font-variant-numeric: tabular-nums; transition: transform 120ms, background var(--t), border-color var(--t); }
 .val:active { transform: scale(.96); }
 .val small { font-family: var(--body); font-size: .9375rem; font-weight: 500; color: var(--muted); }
-.val.empty { color: var(--muted); border-style: dashed; border-color: #8D819C; }
-.set.done .val { background: var(--done-fill); border-color: #A9D3B8; }
+.val.empty { color: var(--muted); border-style: dashed; }
+.set.done .val { background: var(--done-fill); border-color: var(--done); }
 .tick { width: 56px; height: 56px; border-radius: 16px; border: 2px solid var(--purple); color: var(--purple); display: grid; place-items: center; background: var(--surface); transition: transform 120ms, background var(--t), color var(--t), border-color var(--t); }
 .tick:active { transform: scale(.9); }
 .tick[aria-pressed="true"] { background: var(--done); border-color: var(--done); color: #FFFFFF; }
 .rows { display: grid; gap: 8px; }
-.row { width: 100%; min-height: 56px; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 14px; background: var(--soft); border: 2px solid var(--line); text-align: left; transition: transform 120ms, background var(--t); }
+.row { width: 100%; min-height: 56px; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 14px; background: var(--soft); border: 2px solid var(--edge); text-align: left; transition: transform 120ms, background var(--t); }
 button.row:active { transform: scale(.98); }
 .row .rl { flex: 1; min-width: 0; font-weight: 500; color: var(--deep); }
 .row .rl small { display: block; color: var(--muted); font-weight: 400; font-size: .9375rem; }
@@ -308,7 +309,7 @@ button.row:active { transform: scale(.98); }
 .rounds .rn { font-family: var(--head); font-weight: 600; color: var(--pcuk); font-size: 1.1875rem; }
 .rounds b { color: var(--deep); display: block; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chip { min-height: 48px; min-width: 64px; padding: 8px 14px; border-radius: 14px; border: 2px solid var(--line); background: var(--soft); color: var(--deep); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: transform 120ms, background var(--t); }
+.chip { min-height: 48px; min-width: 64px; padding: 8px 14px; border-radius: 14px; border: 2px solid var(--edge); background: var(--soft); color: var(--deep); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: transform 120ms, background var(--t); }
 .chip:active { transform: scale(.94); }
 .chip[aria-pressed="true"] { background: var(--purple); border-color: var(--purple); color: #FFFFFF; }
 .switch { width: 100%; min-height: 56px; display: flex; align-items: center; gap: 12px; text-align: left; padding: 8px 0; border-radius: 12px; }
@@ -390,7 +391,8 @@ body.tooling #app { filter: blur(9px); }
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <div id="app">
-  <header class="top on-deep">
+  <header>
+  <div class="top on-deep">
     <a class="brand" href="#/" aria-label="26.2 Rounds, back to today">
       <span class="rib" aria-hidden="true">
         <svg width="30" height="30" viewBox="0 0 64 64"><path d="M19 59 38.5 24" fill="none" stroke="#5B2A86" stroke-width="9"/><path d="M38.5 24c3.5-6.5.5-17-6.5-17s-10 10.5-6.5 17L45 59" fill="none" stroke="#7100FE" stroke-width="9" stroke-linejoin="round"/></svg>
@@ -398,11 +400,12 @@ body.tooling #app { filter: blur(9px); }
       <h1>26.2 Rounds</h1>
     </a>
     <a class="icon-btn" href="#/settings" aria-label="Settings" id="gear"></a>
-  </header>
+  </div>
   <div class="aid">
     <span>In aid of</span>
     <img src="images/pcuk-logo.jpg" alt="Pancreatic Cancer UK" data-logo>
   </div>
+  </header>
   <main id="main" tabindex="-1"></main>
   <footer class="foot on-deep">
     <div class="aid-tile">
@@ -416,7 +419,7 @@ body.tooling #app { filter: blur(9px); }
 <div id="tool" hidden></div>
 <div id="live" class="vh" aria-live="polite" role="status"></div>
 <noscript><p style="padding:24px">26.2 Rounds needs JavaScript switched on to work.</p></noscript>
-<script src="content/plan.js?v=0.1.0"></script>
-<script src="js/scripts.js?v=0.1.0"></script>
+<script src="content/plan.js?v=0.1.1"></script>
+<script src="js/scripts.js?v=0.1.1"></script>
 </body>
 </html>
