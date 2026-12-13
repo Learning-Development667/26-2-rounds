@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.1.3';
+  var VERSION = '0.1.4';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 1;
@@ -828,8 +828,8 @@
       var open = state.ui.region === r.id;
       return '<section class="region' + (open ? ' open' : '') + '" id="rg-' + r.id + '" aria-labelledby="rt-' + r.id + '">' +
         '<h3 class="region-h"><button data-act="region" data-r="' + r.id + '" aria-expanded="' + open + '" aria-controls="rb-' + r.id + '">' +
-        '<span class="ri">' + ic(r.icon, 22) + '</span><span class="rt" id="rt-' + r.id + '">' + r.name + '</span>' +
-        '<span class="slice" id="sl-' + r.id + '"></span><span class="chev">' + ic('chevD', 20) + '</span></button></h3>' +
+        '<span class="ri">' + ic(r.icon, 22) + '</span><span class="rg"><span class="rt" id="rt-' + r.id + '">' + r.name + '</span>' +
+        '<span class="slice" id="sl-' + r.id + '"></span></span><span class="chev">' + ic('chevD', 20) + '</span></button></h3>' +
         '<div class="region-body" id="rb-' + r.id + '"><div class="region-in"><div class="region-pad" id="rp-' + r.id + '"></div></div></div></section>';
     }).join('') + '</div>';
     return h;
