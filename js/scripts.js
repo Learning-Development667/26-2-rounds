@@ -1,0 +1,1541 @@
+/* 26.2 Rounds. All logic, one IIFE, vanilla JS.
+   Stage 1: plan engine, Today screen (bifocal diary, History, four regions),
+   session logging with tools, Start Line test, Settings. localStorage only. */
+(function () {
+  'use strict';
+
+  var VERSION = '0.1.0';
+  var P = window.PLAN;
+  var KEY = 'rounds262';
+  var SCHEMA = 1;
+
+  /* ================= Helpers ================= */
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ESC[c]; }); }
+  function reduced() { return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function num(n) { return String(+(+n).toFixed(2)); }
+  function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
+
+  var DAY = 86400000;
+  var WD = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  var WD3 = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  var MO = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var MO3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function isIso(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !isNaN(toDate(s).getTime()); }
+  function toDate(iso) { return new Date(iso + 'T00:00:00Z'); }
+  function toIso(d) { return d.toISOString().slice(0, 10); }
+  function addDays(iso, n) { return toIso(new Date(toDate(iso).getTime() + n * DAY)); }
+  function diffDays(a, b) { return Math.round((toDate(a) - toDate(b)) / DAY); }
+  function dow(iso) { return (toDate(iso).getUTCDay() + 6) % 7; }
+  function realToday() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function today() { return state.ui.pretend || realToday(); }
+  function fmtDay(iso) { var d = toDate(iso); return WD3[dow(iso)] + ' ' + d.getUTCDate() + ' ' + MO3[d.getUTCMonth()]; }
+  function fmtLong(iso) { var d = toDate(iso); return WD[dow(iso)] + ' ' + d.getUTCDate() + ' ' + MO[d.getUTCMonth()]; }
+  function fmtFull(iso) { return fmtLong(iso) + ' ' + toDate(iso).getUTCFullYear(); }
+  function clock(secs) { secs = Math.max(0, Math.round(secs)); var m = Math.floor(secs / 60); return m + ':' + pad(secs % 60); }
+  function dur(secs) { return secs >= 60 && secs % 60 === 0 ? (secs / 60) + ' min' : secs + ' s'; }
+  function timeNow() { var d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+
+  /* ================= Store ================= */
+  function fresh() {
+    return {
+      v: SCHEMA,
+      settings: { dumbbells: [], hasChair: false, easyAfterChemo: false },
+      plan: {
+        chemo: P.chemo.slice(),
+        away: P.away.map(function (a) { return { from: a.from, to: a.to }; }),
+        cancelled: {}, repeats: [], ack: {}
+      },
+      sessions: {}, tests: {}, diary: [],
+      ui: { region: 'session', view: 'diary', histN: 14, focus: null, focusOn: null, pretend: null, draft: { feeling: null, energy: null, text: '' } }
+    };
+  }
+  function migrate(s) {
+    var f = fresh();
+    if (!s || typeof s !== 'object') { return f; }
+    /* Version steps go here as the schema grows: if (s.v < 2) { ... } */
+    ['settings', 'plan', 'ui'].forEach(function (k) {
+      s[k] = s[k] && typeof s[k] === 'object' ? s[k] : {};
+      Object.keys(f[k]).forEach(function (j) { if (s[k][j] === undefined) { s[k][j] = f[k][j]; } });
+    });
+    ['sessions', 'tests'].forEach(function (k) { if (!s[k] || typeof s[k] !== 'object') { s[k] = {}; } });
+    if (!Array.isArray(s.diary)) { s.diary = []; }
+    if (!s.ui.draft || typeof s.ui.draft !== 'object') { s.ui.draft = f.ui.draft; }
+    s.v = SCHEMA;
+    return s;
+  }
+  var storageOk = true;
+  function load() {
+    var raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { storageOk = false; }
+    if (!raw) { return fresh(); }
+    try { return migrate(JSON.parse(raw)); }
+    catch (e) { try { localStorage.setItem(KEY + '.damaged', raw); } catch (e2) { /* nothing more to do */ } return fresh(); }
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); storageOk = true; }
+    catch (e) { storageOk = false; }
+  }
+  var state = load();
+
+  /* Things that only matter while the app is open */
+  var T = { msg: null, confirm: null, openEx: null, drafts: {}, testDrafts: {} };
+  var seen = new Set();     /* list items already shown, so only new ones animate */
+  var counted = new Set();  /* numbers already counted up on this screen */
+
+  /* ================= Icons (original SVG, no emoji) ================= */
+  var ICONS = {
+    dumbbell: '<path d="M8.500 12h7M2.500 10v4M21.500 10v4"/><rect x="5" y="6.500" width="3.500" height="11" rx="1.200"/><rect x="15.500" y="6.500" width="3.500" height="11" rx="1.200"/>',
+    glove: '<path d="M8 20v-3a6 6 0 0 1-2-4.5v-4a4.5 4.5 0 0 1 9 0V9a2.5 2.5 0 0 1 3 2.5V13a5 5 0 0 1-2 4v3zM8 16.5h8"/>',
+    leaf: '<path d="M5 19c0-8 5-13 14-14 0 9-5 14-14 14zM5 19l8-8"/>',
+    wheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M12 3v7M12 14v7M3 12h7M14 12h7"/>',
+    route: '<path d="M4 19c4.5 0 3.5-6 8-6s3.5-6 8-6M17 4l3 3-3 3"/>',
+    band: '<path d="M4 8c4-3 12-3 16 0v8c-4 3-12 3-16 0zM4 8c4 3 12 3 16 0"/>',
+    moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+    drop: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>',
+    travel: '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M9 8V5h6v3"/>',
+    flag: '<path d="M5 21V4M5 4h12l-2.5 4 2.5 4H5"/>',
+    clip: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/>',
+    tick: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    sliders: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
+    chevL: '<path d="M15 5l-7 7 7 7"/>',
+    chevR: '<path d="M9 5l7 7-7 7"/>',
+    chevD: '<path d="M5 9l7 7 7-7"/>',
+    heart: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.500-7 10-7 10z"/>',
+    chart: '<path d="M5 20V11M11 20V5M17 20v-7M21 20H3"/>',
+    smile: '<circle cx="12" cy="12" r="9"/><path d="M9 9.500v.5M15 9.500v.5M8.500 14.500c2 2 5 2 7 0"/>',
+    timer: '<circle cx="12" cy="13" r="8"/><path d="M12 13V9M9.500 2h5"/>',
+    del: '<path d="M9 5h11v14H9l-6-7zM12.500 9.500l5 5M17.500 9.500l-5 5"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    grid: '<rect x="4" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.500"/>',
+    pen: '<path d="M4 20h4L18.500 9.500l-4-4L4 16zM13 7l4 4"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.500v.5"/>',
+    dots: '<path d="M6 12h.01M12 12h.01M18 12h.01"/>'
+  };
+  function ic(name, size) {
+    size = size || 22;
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + ICONS[name] + '</svg>';
+  }
+  var FEEL = ['Rough', 'Low', 'OK', 'Good', 'Great'];
+  var MOUTHS = [
+    '<path d="M8 17c1.500-3 6.500-3 8 0M7.500 8.500l3 1M16.500 8.500l-3 1"/>',
+    '<path d="M8.500 16.500c2-1.500 5-1.500 7 0"/>',
+    '<path d="M8.500 15.500h7"/>',
+    '<path d="M8.500 14.500c2 2 5 2 7 0"/>',
+    '<path d="M7.500 13.500c2 4.500 7 4.500 9 0z"/>'
+  ];
+  function face(n, size) {
+    size = size || 34;
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9.500"/><path d="M9 10v.600M15 10v.600"/>' + MOUTHS[n - 1] + '</svg>';
+  }
+  var KIND_ICON = { strengthA: 'dumbbell', strengthB: 'dumbbell', bag: 'glove', yoga: 'leaf', chair: 'wheel', band: 'band', long: 'route', easy: 'route', travel: 'travel', rest: 'moon', off: 'moon', chemo: 'drop', test: 'clip', race: 'flag', before: 'dots', after: 'dots' };
+  var STATUS_WORD = { planned: 'Planned', progress: 'In progress', done: 'Done', cancelled: 'Cancelled', chemo: 'Chemo', rest: 'Rest', optional: 'Optional', missed: 'Not logged', stopped: 'Stopped early' };
+
+  /* ================= Plan engine ================= */
+  var TRAIN = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, long: 1, easy: 1, travel: 1 };
+  var COUNTS = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, long: 1, easy: 1, travel: 1, test: 1, race: 1 };
+  var LOGGABLE = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, long: 1, easy: 1, travel: 1, race: 1, yoga: 1, chemo: 1 };
+
+  function planWeekFor(calWeek) { return clamp(calWeek, 0, P.weeks.length - 1); } /* Stage 2: repeat-a-week shifts this */
+  function isChemo(iso) { return state.plan.chemo.indexOf(iso) >= 0; }
+  function isAway(iso) { return state.plan.away.some(function (a) { return iso >= a.from && iso <= a.to; }); }
+  function testDef(id) { return P.tests.filter(function (t) { return t.id === id; })[0] || null; }
+  function testSaved(id) { return !!(state.tests[id] && state.tests[id].saved); }
+
+  function dayPlan(iso) {
+    var d = dow(iso), off = diffDays(iso, P.start);
+    var p = { iso: iso, dow: d, kind: 'rest', when: '', note: '', week: null, phase: null, title: '', short: '' };
+    if (off < 0) { p.kind = 'before'; p.title = 'Before the plan'; p.short = 'Not started'; return p; }
+    if (iso > P.race) { p.kind = 'after'; p.title = 'After race day'; p.short = 'Finished'; return p; }
+    var W = P.weeks[planWeekFor(Math.floor(off / 7))];
+    var tpl = P.template[d], ov = W.days && W.days[d];
+    p.week = W.n; p.phase = W.phase; p.weekNote = W.note || '';
+    p.kind = ov ? ov.kind : tpl.kind;
+    p.when = TRAIN[p.kind] || p.kind === 'yoga' ? tpl.when : '';
+    p.optional = !!tpl.optional && p.kind === 'yoga';
+    if (ov && ov.mins) { p.mins = ov.mins; }
+    if (ov && ov.test) { p.test = ov.test; }
+    if (p.kind === 'long') {
+      if (W.long) { p.mins = W.long; p.longNote = W.longNote || ''; } else { p.kind = 'rest'; p.when = ''; }
+    }
+    /* Start Line test: Monday, or Tuesday if that is when it was done */
+    if (p.kind === 'test' && p.test === 'start' && testSaved('start')) {
+      var sd = testDef('start').dates, used = state.tests.start.date === sd[1] ? sd[1] : sd[0];
+      if (iso !== used) { p.kind = 'rest'; p.test = null; }
+    }
+    var rt = P.tests.filter(function (t) { return t.id !== 'start' && t.dates.indexOf(iso) >= 0; })[0];
+    if (rt) { p.kind = 'test'; p.test = rt.id; p.when = ''; }
+    if (isAway(iso)) { p.away = true; if (TRAIN[p.kind]) { p.kind = 'travel'; delete p.mins; } }
+    if ((p.kind === 'chair' || p.kind === 'long' || p.kind === 'easy') && !state.settings.hasChair) {
+      p.was = p.kind; p.kind = 'band'; p.note = P.text.noChair; delete p.mins;
+    }
+    if (P.fixed[iso]) { p.kind = 'off'; p.when = ''; p.note = P.fixed[iso].note; p.fixedTitle = P.fixed[iso].title; }
+    if (isChemo(iso)) { p.planned = p.kind; p.kind = 'chemo'; p.when = ''; }
+    if (iso === P.race) { p.kind = 'race'; p.when = 'Morning'; }
+    if (state.plan.cancelled[iso]) { p.cancelled = state.plan.cancelled[iso]; }
+    var S = P.sessions[p.kind];
+    if (S) { p.title = S.title; p.short = S.short; }
+    else if (p.kind === 'test') { p.title = testDef(p.test).name; p.short = p.title; }
+    else if (p.kind === 'chemo') { p.title = 'Chemo day'; p.short = 'Chemo'; }
+    else if (p.kind === 'off') { p.title = p.fixedTitle; p.short = 'Day off'; }
+    else { p.title = 'Rest day'; p.short = 'Rest'; }
+    return p;
+  }
+
+  function isDoneDay(p) {
+    if (p.kind === 'test') { return testSaved(p.test); }
+    var log = state.sessions[p.iso];
+    return !!(log && log.status === 'done');
+  }
+  function dayStatus(p) {
+    var log = state.sessions[p.iso];
+    if (p.cancelled) { return 'cancelled'; }
+    if (p.kind === 'chemo') { return 'chemo'; }
+    if (p.kind === 'test') { return testSaved(p.test) ? 'done' : (state.tests[p.test] ? 'progress' : (p.iso < today() ? 'missed' : 'planned')); }
+    if (log && log.status === 'done') { return 'done'; }
+    if (log && log.status === 'stopped') { return 'stopped'; }
+    if (log && log.status === 'progress') { return 'progress'; }
+    if (p.kind === 'rest' || p.kind === 'off' || p.kind === 'before' || p.kind === 'after') { return 'rest'; }
+    if (p.kind === 'yoga') { return 'optional'; }
+    return p.iso < today() ? 'missed' : 'planned';
+  }
+  function statusIcon(p, st) { return st === 'done' ? 'tick' : st === 'cancelled' ? 'x' : KIND_ICON[p.kind]; }
+  function statusPill(p, st) { return '<span class="status st-' + st + '">' + ic(statusIcon(p, st), 16) + STATUS_WORD[st] + '</span>'; }
+
+  function weekDates(iso) { var mon = addDays(iso, -dow(iso)), a = [], i; for (i = 0; i < 7; i++) { a.push(addDays(mon, i)); } return a; }
+  function weekCounts(iso) {
+    var planned = 0, done = 0;
+    weekDates(iso).forEach(function (d) {
+      var p = dayPlan(d), dn = isDoneDay(p);
+      if (dn) { done++; }
+      if (dn || (COUNTS[p.kind] && !p.cancelled)) { planned++; }
+    });
+    return { planned: planned, done: done };
+  }
+  function totalDone() {
+    var n = 0;
+    Object.keys(state.sessions).forEach(function (k) { if (state.sessions[k].status === 'done') { n++; } });
+    P.tests.forEach(function (t) { if (testSaved(t.id)) { n++; } });
+    return n;
+  }
+  function range() {
+    var t = today();
+    return { lo: t < P.start ? t : P.start, hi: t > P.race ? t : P.race };
+  }
+
+  /* ----- What a session contains ----- */
+  function specFor(kind, phaseId, mins) {
+    var PH = P.phases[phaseId] || {}, S = P.sessions[kind] || {}, blocks = [];
+    var strength = kind === 'strengthA' || kind === 'strengthB';
+    function mk(it) {
+      var E = P.exercises[it.ex], sets = it.sets, r;
+      if (strength && PH.halfSets) { sets = Math.ceil(sets / 2); }
+      r = it.secs ? it.secs : (it.phaseReps && PH.repRange ? PH.repRange : it.reps);
+      return { t: 'ex', id: it.ex, name: E.name, cue: E.cue, mode: E.mode, sets: sets, lo: r[0], hi: r[1], each: it.each || '', unit: E.unit || (E.mode === 'timed' ? 'sec' : 'reps') };
+    }
+    var spec = { kind: kind, title: S.title || '', warm: !!S.warm, note: S.note || '', guide: '', blocks: blocks };
+    if (strength) {
+      spec.guide = PH.halfSets ? PH.name + ': half the sets. Effort ' + PH.effort + '.' : (PH.sets ? PH.name + ': ' + PH.sets + ' sets of ' + PH.reps + '. Effort ' + PH.effort + '.' : '');
+      S.items.forEach(function (it) { blocks.push(mk(it)); });
+    } else if (kind === 'band' || kind === 'travel') {
+      S.items.forEach(function (it) { blocks.push(mk(it)); });
+    } else if (kind === 'bag') {
+      var B = PH.bag || P.phases.foundation.bag, list = P.rounds.slice(0, B.rounds);
+      if (B.rounds > P.rounds.length) {
+        P.extraRounds.slice(0, B.rounds - P.rounds.length).forEach(function (x) {
+          var src = P.rounds[x.repeat - 1]; list.push({ n: x.n, theme: src.theme, what: src.what });
+        });
+      }
+      spec.guide = B.label + '.' + (PH.effort ? ' Effort ' + PH.effort + '.' : '');
+      spec.line = P.text.bag;
+      blocks.push({ t: 'ex', id: 'bag-rounds', name: B.shadow ? 'Shadow boxing rounds' : 'Rounds on the bag', cue: '', mode: 'reps', sets: 1, lo: B.rounds, hi: B.rounds, each: '', unit: 'rounds', rounds: B.shadow ? null : list });
+      S.core.forEach(function (it) { blocks.push(mk(it)); });
+    } else if (kind === 'chair') {
+      var C = S.byPhase[phaseId] || S.byPhase.foundation;
+      spec.guide = C.label + '.';
+      spec.line = P.text.chair;
+      blocks.push({ t: 'ex', id: 'chair-int', name: 'Intervals', cue: C.label, mode: 'timed', sets: C.sets, lo: C.work, hi: C.work, each: '', unit: 'sec' });
+    } else if (kind === 'long' || kind === 'easy' || kind === 'race') {
+      blocks.push({ t: 'push', mins: mins || null });
+    } else if (kind === 'yoga') {
+      blocks.push({ t: 'yoga', mins: S.mins });
+    }
+    return spec;
+  }
+  function targetText(b) {
+    var rng = b.mode === 'timed'
+      ? (b.lo === b.hi ? dur(b.lo) : b.lo + ' to ' + b.hi + ' s')
+      : (b.lo === b.hi ? b.lo : b.lo + ' to ' + b.hi);
+    if (b.id === 'bag-rounds') { return b.lo + ' rounds'; }
+    return b.sets + ' x ' + rng + (b.each ? ' each ' + b.each : '');
+  }
+
+  /* ----- Starting weights (7.3) ----- */
+  function latestTestVal(field) {
+    var best = null;
+    P.tests.forEach(function (t) {
+      var r = state.tests[t.id];
+      if (r && r.saved && r[field] != null && (!best || r.date >= best.date)) { best = r; }
+    });
+    return best ? best[field] : null;
+  }
+  function floorOwned(x) {
+    var best = null;
+    state.settings.dumbbells.forEach(function (w) { if (w <= x + 1e-9 && (best === null || w > best)) { best = w; } });
+    return best;
+  }
+  function startKg(exId) {
+    var E = P.exercises[exId];
+    if (!E || !E.start) { return null; }
+    var v = latestTestVal(E.start);
+    return v == null ? null : floorOwned(v * P.startPercent / 100);
+  }
+  function startRows() {
+    var out = [];
+    Object.keys(P.exercises).forEach(function (id) {
+      var E = P.exercises[id];
+      if (!E.start) { return; }
+      var v = latestTestVal(E.start);
+      if (v == null) { return; }
+      var item = P.testItems.filter(function (i) { return i.id === E.start; })[0];
+      out.push({ id: id, name: E.name, v: v, target: v * P.startPercent / 100, kg: floorOwned(v * P.startPercent / 100), direct: E.direct, from: item.label });
+    });
+    return out;
+  }
+
+  /* ----- Logs ----- */
+  function lastEx(exId, beforeIso) {
+    var keys = Object.keys(state.sessions).filter(function (k) { return k < beforeIso; }).sort().reverse(), i, e, done;
+    for (i = 0; i < keys.length; i++) {
+      e = state.sessions[keys[i]].ex && state.sessions[keys[i]].ex[exId];
+      if (e) { done = e.sets.filter(function (s) { return s.done; }); if (done.length) { return done; } }
+    }
+    return null;
+  }
+  function prefill(b, iso) {
+    var last = lastEx(b.id, iso), sets = [], i, ls;
+    for (i = 0; i < b.sets; i++) {
+      ls = last ? (last[i] || last[last.length - 1]) : null;
+      if (b.mode === 'timed') { sets.push({ s: ls && ls.s ? ls.s : b.lo, done: false }); }
+      else if (b.id === 'bag-rounds') { sets.push({ r: b.lo, done: false }); }
+      else if (b.mode === 'db') { sets.push({ r: ls && ls.r ? ls.r : b.lo, kg: ls && ls.kg != null ? ls.kg : startKg(b.id), done: false }); }
+      else { sets.push({ r: ls && ls.r ? ls.r : b.lo, done: false }); }
+    }
+    return { sets: sets, effort: null };
+  }
+  function makeLog(iso) {
+    var p = dayPlan(iso);
+    var kind = (p.kind === 'chemo' || p.kind === 'yoga') ? 'yoga' : p.kind;
+    var log = { kind: kind, phase: p.phase, week: p.week, mins: p.mins || null, longNote: p.longNote || '', status: 'progress', startedAt: Date.now(), ex: {}, warm: [], timers: {}, effort: null, breath: null, note: '' };
+    specFor(kind, p.phase, p.mins).blocks.forEach(function (b) {
+      if (b.t === 'ex') { log.ex[b.id] = prefill(b, iso); }
+      if (b.t === 'push') { log.push = { secs: null, miles: null, route: '', steve: false }; }
+      if (b.t === 'yoga') { log.yoga = { secs: null }; }
+    });
+    return log;
+  }
+  function logFor(iso) { return state.sessions[iso] || T.drafts[iso] || (T.drafts[iso] = makeLog(iso)); }
+  function commit(iso) { state.sessions[iso] = logFor(iso); delete T.drafts[iso]; save(); }
+  function canLog(iso) {
+    if (!isIso(iso) || iso > today()) { return false; }
+    if (state.sessions[iso]) { return true; }
+    var p = dayPlan(iso);
+    return !!LOGGABLE[p.kind] && !p.cancelled;
+  }
+  function logHasContent(L) {
+    var any = false;
+    Object.keys(L.ex).forEach(function (k) { L.ex[k].sets.forEach(function (s) { if (s.done) { any = true; } }); });
+    if (L.push && L.push.secs) { any = true; }
+    if (L.yoga) { any = true; }
+    return any;
+  }
+
+  /* ----- Daybook file: one phase of the plan as plain text, worded for
+     My Medical Daybook's "Add from a photo or PDF of the plan" reader
+     (one line per exercise: name, count, day, note). ----- */
+  var EXPORT_PHASES = ['foundation', 'build', 'race', 'taper'];
+  function exportPhaseDefault() {
+    var p = dayPlan(clampIso(today()));
+    if (EXPORT_PHASES.indexOf(p.phase) >= 0) { return p.phase; }
+    return p.phase === 'away' ? 'build' : 'foundation';
+  }
+  function clampIso(iso) { return iso < P.start ? P.start : iso > P.race ? P.race : iso; }
+  function daybookText(phaseId) {
+    var PH = P.phases[phaseId], wks = P.weeks.filter(function (w) { return w.phase === phaseId; });
+    var first = wks[0].n, last = wks[wks.length - 1].n, chair = state.settings.hasChair;
+    var out = [], items = [];
+    /* The same exercise with the same target on two days becomes one line with both days */
+    function item(name, count, d, noteText) {
+      noteText = String(noteText || '').replace(/\s+/g, ' ').trim();
+      if (noteText.length > 195) { noteText = noteText.slice(0, 192) + '...'; }
+      var same = items.filter(function (x) { return x.name === name && x.count === count && x.note === noteText; })[0];
+      if (same) { same.days.push(d); return; }
+      if (items.some(function (x) { return x.name === name; })) { name = name + ' (' + WD3[d] + ')'; }
+      items.push({ name: name, count: count, note: noteText, days: [d] });
+    }
+    out.push("26.2 Rounds: Mark Brown's training programme");
+    out.push('Personal exercise programme. Not a physiotherapy plan.');
+    out.push('Phase: ' + PH.name + ', ' + (first === last ? 'week ' + first : 'weeks ' + first + ' to ' + last) + ' (' + fmtFull(addDays(P.start, first * 7)) + ' to ' + fmtFull(addDays(P.start, last * 7 + 6)) + ').');
+    out.push('Instructions: Target effort ' + PH.effort + ' out of 10. Chemo days are rest days, or 20 minutes of yoga.');
+    P.template.forEach(function (tpl, d) {
+      var kind = tpl.kind;
+      if ((kind === 'chair' || kind === 'long') && !chair) { kind = 'band'; }
+      if (kind === 'rest') { return; }
+      var spec = specFor(kind, phaseId);
+      if (spec.warm) { item('Warm-up', 'tick when done', d, P.warmup.join('; ') + '.'); }
+      spec.blocks.forEach(function (b) {
+        var bits = [], l, kg;
+        if (b.t === 'push') {
+          item('Long push', 'tick when done', d, wks.filter(function (w) { return w.long; }).map(function (w) { return 'Week ' + w.n + ': ' + w.long + ' min'; }).join('. ') + '. ' + P.text.long);
+          return;
+        }
+        if (b.t === 'yoga') { item('Yoga or mobility', b.mins + ' minutes', d, 'Optional.'); return; }
+        if (b.id === 'bag-rounds') { item('Bag of Cancer rounds', 'tick when done', d, spec.guide + ' ' + P.text.bag); return; }
+        if (b.id === 'chair-int') { item('Chair intervals', 'tick when done', d, b.cue + '. ' + P.text.chair); return; }
+        if (b.lo !== b.hi) { bits.push(b.lo + ' to ' + b.hi + (b.mode === 'timed' ? ' seconds' : ' reps') + '.'); }
+        if (b.each) { bits.push('Each ' + b.each + '.'); }
+        if (b.mode === 'db') { l = lastEx(b.id, '9999-12-31'); kg = l && l[0].kg != null ? l[0].kg : startKg(b.id); if (kg != null) { bits.push(num(kg) + ' kg.'); } }
+        if (b.cue) { bits.push(b.cue + '.'); }
+        if (b.mode === 'timed') {
+          if (b.sets > 1) { bits.unshift(b.sets + ' times.'); }
+          item((kind === 'band' ? 'Band circuit: ' : '') + b.name, b.lo % 60 === 0 ? (b.lo / 60) + ' minutes' : b.lo + ' seconds', d, bits.join(' '));
+        } else {
+          item((kind === 'band' ? 'Band circuit: ' : '') + b.name, b.sets + ' sets of ' + b.lo + ' reps', d, bits.join(' '));
+        }
+      });
+    });
+    out.push('');
+    out.push('Exercises:');
+    items.forEach(function (x) {
+      out.push('- Name: ' + x.name + '. Count: ' + x.count + '. ' + (x.days.length > 1 ? 'Days: ' : 'Day: ') + x.days.map(function (d) { return WD[d]; }).join(', ') + '.' + (x.note ? ' Note: ' + x.note : ''));
+    });
+    return out.join('\n') + '\n';
+  }
+  function deliverFile(name, text, done) {
+    var file = null;
+    try { file = new File([text], name, { type: 'text/plain' }); } catch (e) { file = null; }
+    if (file && navigator.canShare && navigator.canShare({ files: [file] }) && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+      navigator.share({ files: [file], title: name }).then(function () { done(true); }).catch(function (err) { done(err && err.name === 'AbortError' ? null : false); });
+      return;
+    }
+    try {
+      var url = URL.createObjectURL(new Blob([text], { type: 'text/plain' })), a = document.createElement('a');
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      done(true);
+    } catch (e2) { done(false); }
+  }
+
+  /* ================= Small UI services ================= */
+  var sayTimer = null;
+  function say(text) {
+    var el = $('#live');
+    el.textContent = '';
+    clearTimeout(sayTimer);
+    sayTimer = setTimeout(function () { el.textContent = text; }, 60);
+  }
+  function shudder(el) {
+    if (!el) { return; }
+    el.classList.remove('shudder');
+    void el.offsetWidth;
+    el.classList.add('shudder');
+    setTimeout(function () { el.classList.remove('shudder'); }, reduced() ? 600 : 260);
+    if (navigator.vibrate) { try { navigator.vibrate(30); } catch (e) { /* not allowed, fine */ } }
+  }
+  function keyOf(el) {
+    if (!el || !el.dataset || !el.dataset.act) { return null; }
+    return Object.keys(el.dataset).sort().map(function (k) { return k + '=' + el.dataset[k]; }).join('|');
+  }
+  function focusKey(key, root) {
+    if (!key) { return false; }
+    var hit = $$('[data-act]', root).filter(function (el) { return keyOf(el) === key; })[0];
+    if (hit) { hit.focus({ preventScroll: true }); return true; }
+    return false;
+  }
+  function stagger(root) {
+    var i = 0;
+    $$('[data-sid]', root).forEach(function (el) {
+      if (seen.has(el.dataset.sid)) { return; }
+      seen.add(el.dataset.sid);
+      el.classList.add('in');
+      el.style.setProperty('--i', i++);
+    });
+  }
+  function countUp(root) {
+    $$('[data-count]', root).forEach(function (el) {
+      var to = +el.dataset.count, key = el.dataset.ck || '';
+      if (!to || reduced() || counted.has(key)) { el.textContent = to; return; }
+      counted.add(key);
+      var t0 = null, span = 800;
+      el.textContent = '0';
+      function step(now) {
+        if (t0 === null) { t0 = now; }
+        var k = Math.min(1, (now - t0) / span);
+        el.textContent = Math.round(to * (1 - Math.pow(1 - k, 3)));
+        if (k < 1 && el.isConnected) { requestAnimationFrame(step); } else { el.textContent = to; }
+      }
+      requestAnimationFrame(step);
+    });
+  }
+  function fillRings(root) {
+    requestAnimationFrame(function () {
+      $$('.ring .fg', root).forEach(function (c) { c.style.strokeDashoffset = c.dataset.to; });
+    });
+  }
+  function ring(done, of, label) {
+    var r = 40, c = 2 * Math.PI * r, frac = of ? clamp(done / of, 0, 1) : 0;
+    return '<div class="ring" role="img" aria-label="' + esc(label) + '"><svg width="96" height="96" viewBox="0 0 96 96">' +
+      '<circle class="tr" cx="48" cy="48" r="' + r + '" fill="none" stroke-width="10"/>' +
+      '<circle class="fg" cx="48" cy="48" r="' + r + '" fill="none" stroke-width="10" stroke-linecap="round" stroke-dasharray="' + c.toFixed(1) + '" stroke-dashoffset="' + c.toFixed(1) + '" data-to="' + (c * (1 - frac)).toFixed(1) + '"/>' +
+      '</svg><span class="ring-n" aria-hidden="true">' + done + '/' + of + '</span></div>';
+  }
+  function note(kind, html, icon) {
+    return '<div class="note ' + kind + '" role="status">' + ic(icon || (kind === 'ok' ? 'tick' : 'info'), 20) + '<div class="grow">' + html + '</div></div>';
+  }
+
+  /* ================= Tools: full screen, OK and X ================= */
+  var tool = null;
+  function openTool(o) {
+    var host = $('#tool'), swap = !!tool;
+    if (swap) { o.openerKey = tool.openerKey; if (tool.onClose) { tool.onClose(); } }
+    else { o.openerKey = keyOf(document.activeElement); }
+    tool = o;
+    host.innerHTML = '<div class="tool-in" role="dialog" aria-modal="true" aria-labelledby="tool-t">' +
+      '<div class="tool-top"><h2 id="tool-t" tabindex="-1">' + esc(o.title) + '</h2>' +
+      '<button class="tool-x" data-act="tool-x" aria-label="Close without saving">' + ic('x', 26) + '</button></div>' +
+      '<div class="tool-body">' + o.body + '</div>' +
+      '<p class="tool-hint" id="tool-hint" role="status"></p>' +
+      '<button class="btn ok" data-act="tool-ok">' + esc(o.okLabel || 'OK') + '</button></div>';
+    host.hidden = false;
+    document.body.classList.add('tooling');
+    $('#app').inert = true;
+    if (!swap) { history.pushState({ tool: 1 }, ''); }
+    if (o.onMount) { o.onMount(host); }
+    var first = $('[data-first]', host) || $('#tool-t');
+    first.focus({ preventScroll: true });
+    host.scrollTop = 0;
+  }
+  function closeTool(viaPop) {
+    if (!tool) { return; }
+    var t = tool, host = $('#tool');
+    tool = null;
+    if (t.onClose) { t.onClose(); }
+    host.hidden = true; host.innerHTML = '';
+    document.body.classList.remove('tooling');
+    $('#app').inert = false;
+    if (!viaPop) { history.back(); }
+    refresh();
+    if (!focusKey(t.openerKey)) { var h = $('#main h2'); if (h) { h.focus({ preventScroll: true }); } }
+  }
+  function toolHint(text) { var h = $('#tool-hint'); if (h) { h.textContent = text; } }
+  function toolOk() { if (tool && (!tool.onOk || tool.onOk() !== false)) { closeTool(); } }
+
+  /* Big keypad. Cue word shows until the first digit and comes back if all are deleted. */
+  function openKeypad(o) {
+    var s = o.value != null ? String(o.value) : '', isFresh = s !== '';
+    function paint() {
+      var d = $('#kp-d');
+      if (!s) { d.className = 'kp-d cue'; d.textContent = o.cue; }
+      else { d.className = 'kp-d' + (isFresh ? ' fresh' : ''); d.innerHTML = '<span class="v">' + esc(s) + '</span><small>' + esc(o.unit || '') + '</small>'; }
+    }
+    function bad(why) { shudder($('#kp-d')); toolHint(why || ''); }
+    function press(k) {
+      toolHint('');
+      if (k === 'del') {
+        if (!s) { return bad('Nothing to delete.'); }
+        if (isFresh) { s = ''; isFresh = false; } else { s = s.slice(0, -1); }
+        return paint();
+      }
+      var base = isFresh ? '' : s, n;
+      if (k === '.') {
+        if (!o.dec) { return bad('Whole numbers only.'); }
+        if (base.indexOf('.') >= 0) { return bad(''); }
+        n = (base || '0') + '.';
+      } else {
+        n = base + k;
+        if (n.length > 1 && n[0] === '0' && n[1] !== '.') { n = n.slice(1); }
+        if (/\.\d\d/.test(n)) { return bad('One decimal place is enough.'); }
+      }
+      if (o.max != null && parseFloat(n) > o.max) { return bad('The most is ' + o.max + '.'); }
+      if (n.replace('.', '').length > 5) { return bad(''); }
+      s = n; isFresh = false; paint();
+    }
+    var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', o.dec ? '.' : '', '0', 'del'];
+    openTool({
+      title: o.title,
+      body: '<div class="kp-d" id="kp-d" aria-live="polite" aria-atomic="true"></div><div class="kp">' + keys.map(function (k) {
+        if (k === '') { return '<span class="key off" aria-hidden="true"></span>'; }
+        if (k === 'del') { return '<button class="key del" data-act="kp" data-k="del" aria-label="Delete">' + ic('del', 30) + '</button>'; }
+        return '<button class="key" data-act="kp" data-k="' + k + '"' + (k === '.' ? ' aria-label="Decimal point"' : '') + (k === '1' ? ' data-first' : '') + '>' + k + '</button>';
+      }).join('') + '</div>',
+      onMount: paint,
+      press: press,
+      onKey: function (e) {
+        if (/^[0-9]$/.test(e.key)) { press(e.key); return true; }
+        if (e.key === '.' || e.key === ',') { press('.'); return true; }
+        if (e.key === 'Backspace' || e.key === 'Delete') { press('del'); return true; }
+        if (e.key === 'Enter') { toolOk(); return true; }
+        return false;
+      },
+      onOk: function () {
+        var v = parseFloat(s);
+        if (!s || isNaN(v)) { bad('Type a number, or press X to leave it.'); return false; }
+        o.onOk(v);
+      }
+    });
+  }
+
+  /* A scale of big buttons, for effort and breathlessness */
+  function openScale(o) {
+    var val = o.value, i, keys = '';
+    for (i = o.min; i <= o.max; i++) {
+      keys += '<button class="key" role="radio" data-act="scale" data-v="' + i + '" aria-checked="' + (val === i) + '"' + (i === (val != null ? val : o.min) ? ' data-first' : '') + '>' + i + '</button>';
+    }
+    openTool({
+      title: o.title,
+      body: '<div class="scale' + (o.max - o.min >= 10 ? ' s11' : '') + '" role="radiogroup" aria-label="' + esc(o.title) + '">' + keys + '</div>' +
+        '<div class="scale-ends"><span>' + o.min + ': ' + esc(o.low) + '</span><span>' + o.max + ': ' + esc(o.high) + '</span></div>',
+      pick: function (v) {
+        val = v;
+        $$('#tool [data-act="scale"]').forEach(function (b) { b.setAttribute('aria-checked', String(+b.dataset.v === v)); });
+        toolHint('');
+      },
+      onOk: function () {
+        if (val == null) { shudder($('#tool .scale')); toolHint('Pick a number, or press X to leave it.'); return false; }
+        o.onOk(val);
+      }
+    });
+  }
+  var EFFORT = { min: 1, max: 10, low: 'very easy', high: 'flat out' };
+  var BREATH = { min: 0, max: 10, low: 'none', high: 'the worst it gets' };
+
+  function openText(o) {
+    openTool({
+      title: o.title,
+      body: '<label for="tx">' + esc(o.label) + '</label><textarea id="tx" data-first maxlength="' + (o.max || 600) + '">' + esc(o.value || '') + '</textarea>',
+      onOk: function () { o.onOk($('#tx').value.trim()); }
+    });
+  }
+  function openDate(o) {
+    openTool({
+      title: o.title,
+      body: '<label for="dt">' + esc(o.label || 'Date') + '</label><input id="dt" data-first type="date" value="' + esc(o.value || '') + '"' + (o.min ? ' min="' + o.min + '"' : '') + (o.max ? ' max="' + o.max + '"' : '') + '>',
+      onOk: function () {
+        var v = $('#dt').value;
+        if (!isIso(v) || (o.min && v < o.min) || (o.max && v > o.max)) { shudder($('#dt')); toolHint('Pick a date' + (o.min && o.max ? ' between ' + fmtDay(o.min) + ' and ' + fmtDay(o.max) : '') + '.'); return false; }
+        o.onOk(v);
+      }
+    });
+  }
+
+  /* Big start and stop timer. Keeps time from the clock, so it survives the
+     screen locking. X leaves a running timer running; OK saves the time. */
+  function openTimer(o) {
+    var st = (o.slot && o.slot.get()) || { t0: null, acc: 0 };
+    var iv = null, hit = false, lock = null, lim = o.down || o.cap || 0;
+    function el() { return st.acc + (st.t0 ? (Date.now() - st.t0) / 1000 : 0); }
+    function put() { if (o.slot) { o.slot.set(st.t0 || st.acc ? { t0: st.t0, acc: st.acc } : null); } }
+    function wake(on) {
+      if (on && navigator.wakeLock && !lock) { navigator.wakeLock.request('screen').then(function (l) { lock = l; }).catch(function () { /* fine */ }); }
+      if (!on && lock) { try { lock.release(); } catch (e) { /* fine */ } lock = null; }
+    }
+    function tick(on) { clearInterval(iv); iv = on ? setInterval(paint, 250) : null; wake(on); }
+    function paint() {
+      var e = el(), d = $('#tm-d'), go = $('#tm-go'), sub = $('#tm-sub');
+      if (!d) { return; }
+      if (lim && e >= lim) {
+        e = lim;
+        if (st.t0) { st.acc = lim; st.t0 = null; put(); tick(false); say(o.down ? 'Time is up.' : 'Time. ' + clock(lim) + '.'); }
+      }
+      d.textContent = clock(o.down ? Math.ceil(o.down - e) : Math.floor(e));
+      go.textContent = st.t0 ? 'Stop' : (lim && e >= lim ? 'Finished' : (e > 0 ? 'Carry on' : 'Start'));
+      go.classList.toggle('running', !!st.t0);
+      if (o.down) { sub.textContent = e >= lim ? 'Time is up.' : dur(o.down) + ' timer'; }
+      else if (o.target) {
+        var reached = e >= o.target;
+        sub.textContent = reached ? 'Target reached: ' + clock(o.target) : 'Target ' + clock(o.target) + (o.cap ? '' : '');
+        if (reached && !hit && st.t0) { hit = true; say('Target reached.'); }
+      } else if (o.cap) { sub.textContent = 'Stops at ' + clock(o.cap); }
+    }
+    openTool({
+      title: o.title,
+      body: '<div class="tm-d" id="tm-d" role="timer" aria-live="off">0:00</div><p class="tm-sub" id="tm-sub"></p>' +
+        '<button class="btn tm-go" id="tm-go" data-act="tm-go" data-first>Start</button>' +
+        '<div class="btn-row"><button class="btn quiet slim" data-act="tm-reset">Reset</button>' +
+        (o.type ? '<button class="btn quiet slim" data-act="tm-type">Type it instead</button>' : '') + '</div>',
+      onMount: function () { paint(); if (st.t0) { tick(true); } },
+      onClose: function () { clearInterval(iv); wake(false); },
+      go: function () {
+        toolHint('');
+        if (st.t0) { st.acc = el(); st.t0 = null; tick(false); }
+        else {
+          if (lim && el() >= lim) { shudder($('#tm-go')); toolHint('Press OK to save, or Reset to go again.'); return; }
+          st.t0 = Date.now(); tick(true);
+        }
+        put(); paint();
+      },
+      reset: function () { st = { t0: null, acc: 0 }; hit = false; tick(false); put(); paint(); toolHint(''); },
+      type: function () { if (o.type) { o.type(); } },
+      onOk: function () {
+        var secs = Math.round(el());
+        if (o.noValue) { st = { t0: null, acc: 0 }; put(); return; }
+        if (!secs) { shudder($('#tm-go')); toolHint('Press Start first, or X to leave it.'); return false; }
+        st = { t0: null, acc: 0 }; put();
+        o.onOk(secs);
+      }
+    });
+  }
+
+  /* ================= Today screen ================= */
+  function ensureFocus() {
+    var t = today(), r = range();
+    if (!state.ui.focus || state.ui.focusOn !== t || !isIso(state.ui.focus)) { state.ui.focus = t; state.ui.focusOn = t; }
+    state.ui.focus = state.ui.focus < r.lo ? r.lo : state.ui.focus > r.hi ? r.hi : state.ui.focus;
+  }
+  var REGIONS = [
+    { id: 'session', name: 'Session', icon: 'dumbbell' },
+    { id: 'feel', name: 'How I feel', icon: 'smile' },
+    { id: 'progress', name: 'Progress', icon: 'chart' },
+    { id: 'supporters', name: 'Supporters', icon: 'heart' }
+  ];
+
+  function viewToday() {
+    ensureFocus();
+    var h = '<h2 class="vh" tabindex="-1">Today</h2>';
+    if (state.ui.pretend) {
+      h += '<div class="note warn banner" role="status">' + ic('info', 20) + '<div class="grow">Testing: the app is pretending today is ' + esc(fmtLong(state.ui.pretend)) + '.</div><button class="btn slim ghost" data-act="pretend-off">Back to real today</button></div>';
+    }
+    if (!storageOk) {
+      h += '<div class="note warn banner" role="status">' + ic('info', 20) + '<div class="grow">This browser is not letting the app save. Anything you log will be lost when you close it. Check you are not in private browsing.</div></div>';
+    }
+    h += '<section aria-label="Training diary"><div class="diary-bar"><p class="wk" id="wk"></p>' +
+      '<div class="seg" role="group" aria-label="Diary view">' +
+      '<button data-act="view" data-v="diary" aria-pressed="' + (state.ui.view === 'diary') + '">Days</button>' +
+      '<button data-act="view" data-v="history" aria-pressed="' + (state.ui.view === 'history') + '">' + ic('grid', 18) + 'History</button></div></div>' +
+      '<div id="histbar"></div><div id="diary" tabindex="-1"></div>' +
+      '<div class="diary-nav"><button class="btn quiet" data-act="step" data-n="-1" id="nav-prev">' + ic('chevL', 20) + '<span>Earlier</span></button>' +
+      '<button class="btn quiet" data-act="goto-today">Today</button>' +
+      '<button class="btn quiet" data-act="step" data-n="1" id="nav-next"><span>Later</span>' + ic('chevR', 20) + '</button></div></section>';
+    h += '<div class="stack" id="stack">' + REGIONS.map(function (r) {
+      var open = state.ui.region === r.id;
+      return '<section class="region' + (open ? ' open' : '') + '" id="rg-' + r.id + '" aria-labelledby="rt-' + r.id + '">' +
+        '<h3 class="region-h"><button data-act="region" data-r="' + r.id + '" aria-expanded="' + open + '" aria-controls="rb-' + r.id + '">' +
+        '<span class="ri">' + ic(r.icon, 22) + '</span><span class="rt" id="rt-' + r.id + '">' + r.name + '</span>' +
+        '<span class="slice" id="sl-' + r.id + '"></span><span class="chev">' + ic('chevD', 20) + '</span></button></h3>' +
+        '<div class="region-body" id="rb-' + r.id + '"><div class="region-in"><div class="region-pad" id="rp-' + r.id + '"></div></div></div></section>';
+    }).join('') + '</div>';
+    return h;
+  }
+  function afterToday() {
+    paintDiary();
+    REGIONS.forEach(function (r) { paintRegion(r.id); });
+    paintSlices();
+    bindDiary();
+  }
+
+  /* ----- Bifocal diary: today full size in the middle, narrow strips either side ----- */
+  function sideCount() {
+    var w = ($('#diary') || document.body).clientWidth || 328;
+    return clamp(Math.floor((w - 132) / 54 / 2), 1, 5);
+  }
+  function dayLabel(p, st) { return fmtLong(p.iso) + '. ' + p.title + '. ' + STATUS_WORD[st] + '.' + (p.iso === today() ? ' Today.' : ''); }
+  function stripHtml(iso) {
+    var r = range();
+    if (iso < r.lo || iso > r.hi) { return '<span class="strip" aria-hidden="true"></span>'; }
+    var p = dayPlan(iso), st = dayStatus(p), d = toDate(iso);
+    return '<button class="day strip st-' + st + (iso === today() ? ' is-today' : '') + '" data-act="focus" data-iso="' + iso + '" aria-label="' + esc(dayLabel(p, st)) + '">' +
+      '<span class="dw">' + WD3[p.dow].toUpperCase() + '</span><span class="dn">' + d.getUTCDate() + '</span>' +
+      '<span class="di">' + ic(statusIcon(p, st), 20) + '</span><span class="bar"></span></button>';
+  }
+  function focusHtml(iso) {
+    var p = dayPlan(iso), st = dayStatus(p), d = toDate(iso), isT = iso === today();
+    return '<button class="day focus-day st-' + st + (isT ? ' is-today' : '') + '" data-act="region" data-r="session" data-fd="1" aria-label="' + esc(dayLabel(p, st)) + ' Show the session.">' +
+      '<span class="dw">' + (isT ? 'Today' : WD[p.dow]) + '</span><span class="dn">' + d.getUTCDate() + '</span><span class="dm">' + MO3[d.getUTCMonth()] + '</span>' +
+      '<span class="dt"><span class="di">' + ic(statusIcon(p, st), 18) + '</span>' + esc(p.short) + '</span>' +
+      '<span class="ds">' + statusPill(p, st) + '</span><span class="bar"></span></button>';
+  }
+  function historyHtml() {
+    var f = state.ui.focus, n = state.ui.histN, t = today(), r = range();
+    var end = addDays(f, 6 - dow(f)), start = addDays(end, -(n - 1)), i, iso, p, st, cells = '';
+    for (i = 0; i < n; i++) {
+      iso = addDays(start, i);
+      if (iso < r.lo || iso > r.hi) { cells += '<span class="cell out" aria-hidden="true"><span class="dn">' + toDate(iso).getUTCDate() + '</span></span>'; continue; }
+      p = dayPlan(iso); st = dayStatus(p);
+      cells += '<button class="cell st-' + st + (iso === t ? ' is-today' : '') + (iso === f ? ' is-focus' : '') + '" data-act="focus" data-iso="' + iso + '" aria-pressed="' + (iso === f) + '" aria-label="' + esc(dayLabel(p, st)) + '">' +
+        '<span class="dn">' + toDate(iso).getUTCDate() + '</span><span class="di">' + ic(statusIcon(p, st), 18) + '</span><span class="bar"></span></button>';
+    }
+    return '<div class="hist"><div class="hist-head" aria-hidden="true">' + WD3.map(function (w) { return '<span>' + w + '</span>'; }).join('') + '</div><div class="hist-grid">' + cells + '</div></div>';
+  }
+  function paintDiary(dir) {
+    var host = $('#diary');
+    if (!host) { return; }
+    var f = state.ui.focus, hadFocus = host.contains(document.activeElement), hist = state.ui.view === 'history', i, n, h = '';
+    if (hist) { h = historyHtml(); }
+    else {
+      n = sideCount();
+      for (i = -n; i < 0; i++) { h += stripHtml(addDays(f, i)); }
+      h += focusHtml(f);
+      for (i = 1; i <= n; i++) { h += stripHtml(addDays(f, i)); }
+      h = '<div class="bifocal">' + h + '</div>';
+    }
+    host.innerHTML = h;
+    if (dir && host.firstChild) { host.firstChild.classList.add(dir > 0 ? 'slide-l' : 'slide-r'); }
+    var p = dayPlan(f);
+    $('#wk').textContent = p.week != null ? 'Week ' + p.week + ' · ' + P.phases[p.phase].name : (p.kind === 'before' ? 'Starts ' + fmtDay(P.start) : 'Plan finished');
+    $('#histbar').innerHTML = hist ? '<div class="diary-bar"><p class="wk">' + esc(histRangeText()) + '</p><div class="seg" role="group" aria-label="Days shown">' + [7, 14, 21].map(function (k) {
+      return '<button data-act="histn" data-n="' + k + '" aria-pressed="' + (state.ui.histN === k) + '" aria-label="' + k + ' days">' + k + '</button>';
+    }).join('') + '</div></div>' : '';
+    $$('[data-act="view"]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.v === state.ui.view)); });
+    $('#nav-prev').setAttribute('aria-label', hist ? 'Earlier week' : 'Earlier day');
+    $('#nav-next').setAttribute('aria-label', hist ? 'Later week' : 'Later day');
+    if (hadFocus) {
+      var target = hist ? $('.cell.is-focus', host) : $('.focus-day', host);
+      (target || host).focus({ preventScroll: true });
+    }
+  }
+  function histRangeText() {
+    var f = state.ui.focus, end = addDays(f, 6 - dow(f)), start = addDays(end, -(state.ui.histN - 1));
+    return fmtDay(start).slice(4) + ' to ' + fmtDay(end).slice(4);
+  }
+  function setFocusDay(iso, dir) {
+    var r = range();
+    if (iso < r.lo || iso > r.hi || iso === state.ui.focus) { shudder($('#diary').firstChild); return false; }
+    dir = dir || (iso > state.ui.focus ? 1 : -1);
+    state.ui.focus = iso; state.ui.focusOn = today();
+    T.msg = null;
+    save();
+    paintDiary(dir); paintRegion('session'); paintSlices();
+    var p = dayPlan(iso);
+    say(fmtLong(iso) + '. ' + p.title + '. ' + STATUS_WORD[dayStatus(p)] + '.');
+    return true;
+  }
+  function stepDay(n) {
+    var r = range(), step = state.ui.view === 'history' ? n * 7 : n, to = addDays(state.ui.focus, step);
+    to = to < r.lo ? r.lo : to > r.hi ? r.hi : to;
+    return setFocusDay(to, n);
+  }
+  function setView(v) {
+    if (state.ui.view === v) { return; }
+    state.ui.view = v; save();
+    paintDiary();
+    say(v === 'history' ? 'History view.' : 'Days view.');
+  }
+  function bindDiary() {
+    var host = $('#diary'), d = null, dragged = false, wheelAcc = 0, wheelAt = 0;
+    if (!host) { return; }
+    host.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) { return; }
+      d = { x: e.clientX, y: e.clientY, ly: e.clientY, ax: null, id: e.pointerId, touch: e.pointerType !== 'mouse' };
+      dragged = false;
+    });
+    host.addEventListener('pointermove', function (e) {
+      if (!d || e.pointerId !== d.id) { return; }
+      var dx = e.clientX - d.x, dy = e.clientY - d.y;
+      if (!d.ax) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) { return; }
+        d.ax = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+        dragged = true;
+        try { host.setPointerCapture(d.id); } catch (err) { /* fine */ }
+      }
+      if (d.ax === 'x') {
+        if (host.firstChild && !reduced()) { host.firstChild.style.transform = 'translateX(' + (dx * 0.5) + 'px)'; }
+      } else {
+        /* Pull down on the days to open History; push up on History to go back */
+        if (state.ui.view === 'diary' && dy > 48) { d = null; setView('history'); return; }
+        if (state.ui.view === 'history' && dy < -48) { d = null; setView('diary'); return; }
+        if (d.touch) { window.scrollBy(0, d.ly - e.clientY); }
+        d.ly = e.clientY;
+      }
+    });
+    function end(e) {
+      if (!d || e.pointerId !== d.id) { return; }
+      var dx = e.clientX - d.x, was = d;
+      d = null;
+      if (was.ax === 'x' && e.type === 'pointerup' && Math.abs(dx) > 24) {
+        var steps = state.ui.view === 'history' ? 1 : Math.max(1, Math.round(Math.abs(dx) / 54));
+        if (!stepDay(dx < 0 ? steps : -steps) && host.firstChild) { host.firstChild.style.transform = ''; }
+      } else if (host.firstChild) { host.firstChild.style.transform = ''; }
+    }
+    host.addEventListener('pointerup', end);
+    host.addEventListener('pointercancel', end);
+    host.addEventListener('click', function (e) { if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; } }, true);
+    host.addEventListener('wheel', function (e) {
+      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) { return; }
+      e.preventDefault();
+      var now = Date.now();
+      if (now - wheelAt > 400) { wheelAcc = 0; }
+      wheelAt = now; wheelAcc += e.deltaX;
+      if (Math.abs(wheelAcc) > 60) { stepDay(wheelAcc > 0 ? 1 : -1); wheelAcc = 0; }
+    }, { passive: false });
+    host.addEventListener('keydown', function (e) {
+      var hist = state.ui.view === 'history', n = 0;
+      if (e.key === 'ArrowLeft') { n = -1; } else if (e.key === 'ArrowRight') { n = 1; }
+      else if (hist && e.key === 'ArrowUp') { n = -7; } else if (hist && e.key === 'ArrowDown') { n = 7; }
+      else if (e.key === 'Home') { e.preventDefault(); setFocusDay(today()); return; }
+      if (!n) { return; }
+      e.preventDefault();
+      var r = range(), to = addDays(state.ui.focus, n);
+      setFocusDay(to < r.lo ? r.lo : to > r.hi ? r.hi : to, n);
+    });
+  }
+
+  /* ----- The four regions ----- */
+  function paintRegion(id) {
+    var host = $('#rp-' + id);
+    if (!host) { return; }
+    var key = host.contains(document.activeElement) ? keyOf(document.activeElement) : null;
+    host.innerHTML = id === 'session' ? regionSession() : id === 'feel' ? regionFeel() : id === 'progress' ? regionProgress() : regionSupporters();
+    stagger(host); countUp(host); fillRings(host);
+    if (key) { focusKey(key, host); }
+  }
+  function paintSlices() {
+    var t = today(), p = dayPlan(t), st = dayStatus(p), wc = weekCounts(t);
+    var todays = state.diary.filter(function (e) { return e.date === t; });
+    var last = todays[todays.length - 1];
+    var set = function (id, html) { var el = $('#sl-' + id); if (el) { el.innerHTML = html; } };
+    set('session', esc(p.short) + ' · ' + STATUS_WORD[st]);
+    set('feel', last ? face(last.feeling, 20) + FEEL[last.feeling - 1] : 'Not logged today');
+    set('progress', wc.done + ' of ' + wc.planned + ' this week');
+    set('supporters', 'No comments yet');
+  }
+  function openRegion(id) {
+    state.ui.region = id; save();
+    REGIONS.forEach(function (r) {
+      var sec = $('#rg-' + r.id), on = r.id === id;
+      if (!sec) { return; }
+      sec.classList.toggle('open', on);
+      $('.region-h button', sec).setAttribute('aria-expanded', String(on));
+    });
+    paintRegion(id);
+    var sec = $('#rg-' + id);
+    setTimeout(function () {
+      var top = sec.getBoundingClientRect().top;
+      if (top < 0 || top > window.innerHeight * 0.6) { sec.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' }); }
+    }, reduced() ? 0 : 260);
+  }
+
+  function miniList(spec, iso) {
+    var rows = '';
+    spec.blocks.forEach(function (b) {
+      if (b.t !== 'ex') { return; }
+      var kg = b.mode === 'db' ? (function () { var l = lastEx(b.id, iso); var v = l && l[0].kg != null ? l[0].kg : startKg(b.id); return v != null ? ' · ' + num(v) + ' kg' : ''; })() : '';
+      rows += '<li data-sid="mini:' + iso + ':' + b.id + '"><span>' + esc(b.name) + '</span><span>' + esc(targetText(b)) + kg + '</span></li>';
+    });
+    return rows ? '<ul class="mini">' + rows + '</ul>' : '';
+  }
+  function regionSession() {
+    var iso = state.ui.focus, t = today(), p = dayPlan(iso), st = dayStatus(p), log = state.sessions[iso];
+    var isT = iso === t, future = iso > t, h = '', body = '', btn = '';
+    if (T.msg && T.msg.r === 'session') { h += note(T.msg.kind || 'ok', esc(T.msg.text)); }
+    var near = state.plan.chemo.filter(function (c) { var g = diffDays(P.race, c); return g >= 0 && g <= 7 && !state.plan.ack[c] && c >= t; });
+    var nearNote = '';
+    if (near.length) {
+      nearNote = '<div class="note warn" role="status">' + ic('info', 20) + '<div class="grow">' + esc(P.text.chemoNearRace) + ' <span class="small">(' + near.map(fmtDay).join(', ') + ')</span></div><button class="btn slim ghost" data-act="ack-chemo">Got it</button></div>';
+    }
+    var spec = LOGGABLE[p.kind] && p.kind !== 'chemo' ? specFor(log ? log.kind : p.kind, p.phase, p.mins) : null;
+    var eyebrow = (isT ? 'Today' : fmtDay(iso)) + (p.week != null ? ' · Week ' + p.week : '');
+    var meta = p.when;
+
+    if (p.kind === 'before') {
+      var togo = diffDays(P.start, iso);
+      body = '<p>The plan starts on ' + esc(fmtLong(P.start)) + ' with the Start Line test.' + (isT ? ' ' + (togo === 1 ? 'That is tomorrow.' : 'That is in ' + togo + ' days.') : '') + '</p>';
+      btn = '<a class="btn ghost" href="#/test/start">' + ic('clip') + (state.tests.start ? 'Open the Start Line test' : 'Look at the Start Line test') + '</a>';
+    } else if (p.kind === 'after') {
+      body = '<p>Race day has been and gone. Nothing more is planned.</p>';
+    } else if (p.kind === 'test') {
+      body = '<p>Weight, arms, press-ups, five 10-rep weights, plank, band push stroke and one bag round. Your starting weights come from this.</p>';
+      btn = future ? '' : '<a class="btn" href="#/test/' + p.test + '">' + ic('clip') + (testSaved(p.test) ? 'Open the results' : state.tests[p.test] ? 'Carry on with the test' : 'Start the test') + '</a>';
+    } else if (p.kind === 'chemo') {
+      body = '<p>' + esc(P.text.chemo) + '</p>' + (log && log.status === 'done' ? '<p class="status st-done">' + ic('tick', 16) + 'Yoga logged</p>' : '');
+      btn = future ? '' : '<a class="btn ghost" href="#/session/' + iso + '">' + ic('leaf') + (log ? 'Open the yoga log' : 'Start 20 min yoga') + '</a>';
+    } else if (p.kind === 'rest' || p.kind === 'off') {
+      body = '<p>' + esc(p.kind === 'off' ? p.note : 'Rest day. Nothing planned.') + '</p>' + (p.weekNote ? '<p class="muted">' + esc(p.weekNote) + '</p>' : '');
+    } else {
+      if (p.kind === 'yoga') { body += '<p>Optional. 20 minutes of yoga or mobility, with a timer and a note.</p>'; }
+      if (p.kind === 'race') { body += '<p>Race day. 26.2 miles, sharing the push with Steve.</p>'; }
+      if (spec && spec.guide) { body += '<p><strong>' + esc(spec.guide) + '</strong></p>'; }
+      if (p.kind === 'long' || p.kind === 'easy') {
+        body += '<p><strong>' + p.mins + ' min.</strong> ' + esc(P.text.long) + '</p>';
+        if (p.longNote) { body += '<p>' + esc(p.longNote) + '</p>'; }
+        if (p.kind === 'long' && p.week >= P.text.fuelFromWeek) { body += '<p>' + esc(P.text.fuel) + '</p>'; }
+      }
+      if (spec && spec.line) { body += '<p>' + esc(spec.line) + '</p>'; }
+      if (spec && spec.note) { body += '<p>' + esc(spec.note) + '</p>'; }
+      if (p.note) { body += '<p class="muted">' + esc(p.note) + '</p>'; }
+      if (p.away) { body += '<p class="muted">Away day.</p>'; }
+      if (spec) { body += miniList(spec, iso); }
+      if (future) { body += '<p class="muted">Planned for ' + esc(fmtLong(iso)) + '. You can log it on the day.</p>'; }
+      else {
+        btn = '<a class="btn" href="#/session/' + iso + '">' + ic(KIND_ICON[p.kind]) +
+          (st === 'done' ? 'Open the log' : st === 'progress' ? 'Carry on' : isT ? (p.kind === 'yoga' ? 'Start yoga' : 'Start session') : 'Log this session') + '</a>';
+      }
+    }
+    var inner = '<div class="hero"><p class="eyebrow">' + esc(eyebrow) + '</p>' +
+      '<h4 class="hero-t">' + ic(KIND_ICON[p.kind], 28) + '<span>' + esc(p.title) + '</span></h4>' +
+      '<p>' + statusPill(p, st) + (meta ? ' <span class="hero-meta">' + esc(meta) + '</span>' : '') + '</p>' + body + btn + '</div>';
+    h += isT ? '<div class="laser"><div class="laser-in">' + inner + '</div></div>' : '<div class="plain-card">' + inner + '</div>';
+    h += nearNote;
+    if (!testSaved('start') && p.kind !== 'test' && p.kind !== 'before' && iso >= P.start) {
+      h += '<a class="link-btn" href="#/test/start">' + ic('clip', 20) + 'The Start Line test is not saved yet</a>';
+    }
+    return h;
+  }
+
+  function regionFeel() {
+    var d = state.ui.draft, t = today(), h = '';
+    if (T.msg && T.msg.r === 'feel') { h += note(T.msg.kind || 'ok', esc(T.msg.text), T.msg.kind === 'warn' ? 'info' : 'lock'); }
+    h += '<div><p class="field-l" id="fl-feel">How do you feel right now?</p><div class="faces" role="radiogroup" aria-labelledby="fl-feel">' + FEEL.map(function (w, i) {
+      return '<button class="face" role="radio" data-act="feel" data-v="' + (i + 1) + '" aria-checked="' + (d.feeling === i + 1) + '">' + face(i + 1) + '<span>' + w + '</span></button>';
+    }).join('') + '</div></div>';
+    h += '<div><p class="field-l" id="fl-en">Energy <small>1 is empty, 5 is full</small></p><div class="picks" role="radiogroup" aria-labelledby="fl-en">' + [1, 2, 3, 4, 5].map(function (n) {
+      return '<button class="pick" role="radio" data-act="energy" data-v="' + n + '" aria-checked="' + (d.energy === n) + '">' + n + '</button>';
+    }).join('') + '</div></div>';
+    h += '<button class="row" data-act="feel-note">' + ic('pen', 20) + '<span class="rl">Note<small>Optional</small></span><span class="rv ' + (d.text ? 'text' : 'empty') + '">' + (d.text ? esc(d.text.length > 60 ? d.text.slice(0, 60) + '...' : d.text) : 'Add') + '</span></button>';
+    h += '<button class="btn" data-act="feel-save">Save entry</button>';
+    h += '<p class="tag">' + ic('lock', 16) + 'Entries are private. Only you can see them.</p>';
+    var list = state.diary.slice().reverse().slice(0, 12);
+    if (!list.length) { h += '<p class="muted">Your diary entries will appear here.</p>'; }
+    else {
+      h += '<ul class="entries">' + list.map(function (e) {
+        var conf = T.confirm === 'entry:' + e.id;
+        return '<li class="entry" data-sid="entry:' + e.id + '"><div class="entry-h">' + face(e.feeling, 22) + '<span>' + FEEL[e.feeling - 1] + '</span>' +
+          (e.energy ? '<span class="tag">Energy ' + e.energy + '</span>' : '') + '<span class="tag">' + ic('lock', 15) + 'Private</span>' +
+          '<span class="when">' + (e.date === t ? 'Today' : esc(fmtDay(e.date))) + ', ' + esc(e.time) + '</span></div>' +
+          (e.text ? '<p>' + esc(e.text) + '</p>' : '') +
+          (conf ? '<div class="btn-row"><button class="btn slim danger" data-act="entry-del" data-id="' + e.id + '">Delete it</button><button class="btn slim quiet" data-act="entry-keep" data-id="' + e.id + '">Keep it</button></div>'
+            : '<button class="link-btn small" data-act="entry-ask" data-id="' + e.id + '">Delete</button>') + '</li>';
+      }).join('') + '</ul>';
+    }
+    return h;
+  }
+
+  function regionProgress() {
+    var t = today(), wc = weekCounts(t), total = totalDone(), togo = diffDays(P.race, t), h = '';
+    h += '<div class="laser"><div class="laser-in count-card">' +
+      (togo > 0 ? '<span class="big" data-count="' + togo + '" data-ck="togo">' + togo + '</span><span><strong>' + (togo === 1 ? 'day' : 'days') + ' to race day</strong></span>'
+        : togo === 0 ? '<span class="big">Today</span><span><strong>Race day</strong></span>'
+          : '<span class="big">Done</span><span><strong>Race day has been</strong></span>') +
+      '<span class="muted small">' + esc(fmtFull(P.race)) + ' · ' + esc(P.raceName) + '</span></div></div>';
+    h += '<div class="stats"><div class="stat">' + ring(wc.done, wc.planned, wc.done + ' of ' + wc.planned + ' sessions done this week') + '<span class="lab">Sessions this week</span></div>' +
+      '<div class="stat"><span class="big" data-count="' + total + '" data-ck="total">' + total + '</span><span class="lab">Sessions in total</span></div></div>';
+    var saved = P.tests.filter(function (x) { return testSaved(x.id); });
+    h += '<div><h4 class="sub-h">Tests</h4>';
+    if (!saved.length) { h += '<p class="muted">Your Start Line test and retest results will appear here.</p>'; }
+    else {
+      h += '<div class="rows">' + saved.map(function (x) {
+        return '<a class="row" href="#/test/' + x.id + '" style="text-decoration:none">' + ic('clip', 20) + '<span class="rl">' + esc(x.name) + '<small>' + esc(fmtDay(state.tests[x.id].date)) + '</small></span><span class="rv empty">Open</span></a>';
+      }).join('') + '</div>';
+    }
+    h += '</div>';
+    var sr = startRows();
+    if (sr.length) {
+      h += '<div><h4 class="sub-h">Starting weights</h4>' + startTable(sr) + '</div>';
+    }
+    h += '<p class="muted">Charts for arms, tests and long pushes will appear here as you log.</p>';
+    return h;
+  }
+  function startTable(sr) {
+    return '<dl class="kv">' + sr.map(function (r) {
+      return '<div><dt>' + esc(r.name) + '</dt><dd>' + (r.kg != null ? num(r.kg) + ' kg' : 'No dumbbell that light') +
+        '<small>70% of ' + num(r.v) + ' kg is ' + num(r.target) + ' kg' + (r.direct ? '' : '. From the ' + esc(r.from.toLowerCase()) + ' test') + '</small></dd></div>';
+    }).join('') + '</dl>';
+  }
+
+  function regionSupporters() {
+    return '<p>Comments and cheers from supporters will appear here once the supporter page is live.</p>' +
+      '<p class="muted">Nothing you log is shared with anyone yet.</p>';
+  }
+
+  /* ================= Session screen ================= */
+  function screenHead(title, sub) {
+    return '<div class="screen-h"><a class="back" href="#/" aria-label="Back to today">' + ic('chevL', 26) + '</a><div><h2 tabindex="-1">' + esc(title) + '</h2>' + (sub ? '<p class="muted small">' + esc(sub) + '</p>' : '') + '</div></div>';
+  }
+  function exDone(e) { return e.sets.length > 0 && e.sets.every(function (s) { return s.done; }); }
+  function viewSession(iso) {
+    var L = logFor(iso), spec = specFor(L.kind, L.phase, L.mins), h = '';
+    var exBlocks = spec.blocks.filter(function (b) { return b.t === 'ex'; });
+    var doneN = exBlocks.filter(function (b) { return exDone(L.ex[b.id]); }).length;
+    h += screenHead(spec.title, fmtLong(iso) + (L.week != null ? ' · Week ' + L.week + ' · ' + P.phases[L.phase].name : ''));
+    if (exBlocks.length) {
+      h += '<p class="small muted" id="ex-count">' + doneN + ' of ' + exBlocks.length + ' done</p><div class="prog-line" role="progressbar" aria-labelledby="ex-count" aria-valuemin="0" aria-valuemax="' + exBlocks.length + '" aria-valuenow="' + doneN + '"><i style="width:' + (100 * doneN / exBlocks.length) + '%"></i></div>';
+    }
+    h += '<div class="cards">';
+    var intro = '';
+    if (spec.guide) { intro += '<p><strong>' + esc(spec.guide) + '</strong></p>'; }
+    if (spec.line) { intro += '<p>' + esc(spec.line) + '</p>'; }
+    if (spec.note) { intro += '<p>' + esc(spec.note) + '</p>'; }
+    if (intro) { h += '<div class="card" data-sid="s:intro"><div class="card-pad">' + intro + '</div></div>'; }
+    if (spec.warm) {
+      h += '<div class="card" data-sid="s:warm"><div class="card-pad"><h3 class="sub-h">Warm-up, 8 min</h3><div class="checks">' + P.warmup.map(function (w, i) {
+        return '<label class="check"><input type="checkbox" data-act="warm" data-i="' + i + '"' + (L.warm[i] ? ' checked' : '') + '><span>' + esc(w) + '</span></label>';
+      }).join('') + '</div></div></div>';
+    }
+    var openId = T.openEx;
+    if (openId === null || openId === undefined) {
+      var firstOpen = exBlocks.filter(function (b) { return !exDone(L.ex[b.id]) || L.ex[b.id].effort == null; })[0];
+      openId = firstOpen ? firstOpen.id : '';
+    }
+    spec.blocks.forEach(function (b) {
+      if (b.t === 'ex') { h += exCard(b, L.ex[b.id], openId === b.id); }
+      if (b.t === 'push') { h += pushCard(L, iso); }
+      if (b.t === 'yoga') { h += yogaCard(L); }
+    });
+    /* Wrap up */
+    h += '<div class="card" data-sid="s:wrap"><div class="card-pad"><h3 class="sub-h">Wrap up</h3><div class="rows">' +
+      rowBtn('w-effort', 'Overall effort', '1 to 10', L.effort, '') +
+      rowBtn('w-breath', 'Breathlessness', '0 to 10', L.breath, '') +
+      '<button class="row" data-act="w-note">' + ic('pen', 20) + '<span class="rl">Note<small>Optional</small></span><span class="rv ' + (L.note ? 'text' : 'empty') + '">' + (L.note ? esc(L.note) : 'Add') + '</span></button>' +
+      '</div></div></div>';
+    h += '</div>';
+    if (T.msg && T.msg.r === 'finish') { h += '<div style="margin-top:12px">' + note('warn', esc(T.msg.text)) + '</div>'; }
+    h += '<div class="sticky-foot"><button class="btn" data-act="finish">' + ic('tick') + (L.status === 'done' ? 'Save changes' : 'Save session') + '</button></div>';
+    if (state.sessions[iso]) {
+      h += T.confirm === 'log' ? '<div class="note warn" role="status"><div class="grow">Clear everything logged for this day?<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="log-del">Clear it</button><button class="btn slim quiet" data-act="log-keep">Keep it</button></div></div></div>'
+        : '<button class="link-btn small" data-act="log-ask">Clear this log</button>';
+    }
+    return h;
+  }
+  function rowBtn(act, label, sub, value, unit, extra) {
+    return '<button class="row" data-act="' + act + '"' + (extra || '') + '><span class="rl">' + esc(label) + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</span>' +
+      (value == null || value === '' ? '<span class="rv empty">Set</span>' : '<span class="rv">' + esc(value) + (unit ? '<small>' + esc(unit) + '</small>' : '') + '</span>') + '</button>';
+  }
+  function exCard(b, e, open) {
+    var done = exDone(e), n = e.sets.filter(function (s) { return s.done; }).length, h;
+    var sk = startKg(b.id), E = P.exercises[b.id];
+    h = '<div class="card ex' + (open ? ' open' : '') + (done ? ' done' : '') + '" data-sid="s:' + b.id + '">' +
+      '<h3><button class="ex-h" data-act="ex" data-ex="' + b.id + '" aria-expanded="' + open + '">' +
+      '<span class="grow"><span class="ex-n">' + esc(b.name) + '</span><span class="ex-t">' + esc(targetText(b)) + '</span></span>' +
+      '<span class="ex-s">' + (done ? ic('tick', 18) + 'Done' : n + ' of ' + e.sets.length) + '</span><span class="chev">' + ic('chevD', 20) + '</span></button></h3>';
+    if (!open) { return h + '</div>'; }
+    h += '<div class="ex-b">';
+    if (b.cue) { h += '<p class="cue">' + esc(b.cue) + '</p>'; }
+    if (b.mode === 'db' && sk != null) { h += '<p class="cue">Starting weight ' + num(sk) + ' kg' + (E.direct ? '' : ', from the closest lift in your test') + '.</p>'; }
+    if (b.rounds) {
+      h += '<ol class="rounds">' + b.rounds.map(function (r) { return '<li><span class="rn">' + r.n + '</span><span><b>' + esc(r.theme) + '</b>' + esc(r.what) + '</span></li>'; }).join('') + '</ol>';
+    }
+    h += '<ol class="sets">' + e.sets.map(function (s, i) {
+      var lab = (e.sets.length > 1 ? 'Set ' + (i + 1) + ' ' : ''), row;
+      if (b.mode === 'timed') {
+        row = '<button class="val" data-act="secs" data-ex="' + b.id + '" data-i="' + i + '" aria-label="' + lab + 'time: ' + clock(s.s) + '. Open the timer">' + ic('timer', 20) + clock(s.s) + '</button>';
+      } else {
+        row = '<button class="val" data-act="reps" data-ex="' + b.id + '" data-i="' + i + '" aria-label="' + lab + b.unit + ': ' + s.r + '. Change">' + s.r + '<small>' + b.unit + '</small></button>';
+        if (b.mode === 'db') {
+          row += '<button class="val' + (s.kg == null ? ' empty' : '') + '" data-act="kg" data-ex="' + b.id + '" data-i="' + i + '" aria-label="' + lab + 'weight: ' + (s.kg == null ? 'not set' : num(s.kg) + ' kilos') + '. Change">' + (s.kg == null ? 'kg' : num(s.kg) + '<small>kg</small>') + '</button>';
+        }
+      }
+      return '<li class="set' + (b.mode === 'db' ? '' : ' one') + (s.done ? ' done' : '') + '"><span class="set-n" aria-hidden="true">' + (i + 1) + '</span>' + row +
+        '<button class="tick" data-act="tick" data-ex="' + b.id + '" data-i="' + i + '" aria-pressed="' + !!s.done + '" aria-label="' + lab + 'done">' + ic('tick', 26) + '</button></li>';
+    }).join('') + '</ol>';
+    h += '<div class="btn-row"><button class="chip-btn" data-act="effort" data-ex="' + b.id + '">Effort ' + (e.effort != null ? '<b>' + e.effort + '</b>' : '<span class="muted">1 to 10</span>') + '</button>';
+    if (b.id !== 'bag-rounds') {
+      h += '<button class="chip-btn" data-act="addset" data-ex="' + b.id + '">' + ic('plus', 18) + 'Add a set</button>';
+      if (e.sets.length > 1) { h += '<button class="chip-btn" data-act="rmset" data-ex="' + b.id + '">Remove a set</button>'; }
+    }
+    h += '</div></div></div>';
+    return h;
+  }
+  function pushCard(L, iso) {
+    var p = L.push, h = '<div class="card" data-sid="s:push"><div class="card-pad">';
+    if (L.kind === 'race') { h += '<p><strong>26.2 miles.</strong> Sharing the push with Steve.</p>'; }
+    else { h += '<p><strong>' + (L.mins ? L.mins + ' min. ' : '') + '</strong>' + esc(P.text.long) + '</p>'; }
+    if (L.longNote) { h += '<p>' + esc(L.longNote) + '</p>'; }
+    if (L.kind === 'long' && L.week >= P.text.fuelFromWeek) { h += '<p>' + esc(P.text.fuel) + '</p>'; }
+    var running = L.timers && L.timers.push && L.timers.push.t0;
+    h += '<div class="rows"><div class="row pair">' + rowBtn('p-mins', 'Time', running ? 'Timer running' : '', p.secs ? Math.round(p.secs / 60) : null, 'min') +
+      '<button class="chip-btn" data-act="p-timer">' + ic('timer', 20) + 'Timer</button></div>' +
+      rowBtn('p-miles', 'Distance', 'Optional', p.miles, 'miles') +
+      '<button class="row" data-act="p-route">' + ic('pen', 20) + '<span class="rl">Route<small>Optional</small></span><span class="rv ' + (p.route ? 'text' : 'empty') + '">' + (p.route ? esc(p.route) : 'Add') + '</span></button>' +
+      '</div><button class="switch" role="switch" data-act="p-steve" aria-checked="' + !!p.steve + '"><span class="sl">Steve pushed some of it</span><span class="so">' + (p.steve ? 'Yes' : 'No') + '</span><span class="sw"></span></button>' +
+      '</div></div>';
+    return h;
+  }
+  function yogaCard(L) {
+    var y = L.yoga, running = L.timers && L.timers.yoga && L.timers.yoga.t0;
+    return '<div class="card" data-sid="s:yoga"><div class="card-pad"><p>20 minutes of yoga or mobility. Stop whenever you need to.</p><div class="rows"><div class="row pair">' +
+      rowBtn('y-mins', 'Time', running ? 'Timer running' : '', y.secs ? Math.max(1, Math.round(y.secs / 60)) : null, 'min') +
+      '<button class="chip-btn" data-act="y-timer">' + ic('timer', 20) + '20 min timer</button></div></div></div></div>';
+  }
+
+  /* ================= Test screen ================= */
+  function testRec(id) {
+    return state.tests[id] || T.testDrafts[id] || (T.testDrafts[id] = { date: today(), style: 'full', breath: {}, notes: '', timers: {}, saved: false });
+  }
+  function setTest(id, fn) { var t = testRec(id); fn(t); state.tests[id] = t; delete T.testDrafts[id]; save(); }
+  function dumbbellChips() {
+    var own = state.settings.dumbbells, all = P.dumbbellChoices.slice();
+    own.forEach(function (w) { if (all.indexOf(w) < 0) { all.push(w); } });
+    all.sort(function (a, b) { return a - b; });
+    return '<div class="chips" role="group" aria-label="Dumbbells you own, in kilos">' + all.map(function (w) {
+      return '<button class="chip" data-act="db" data-w="' + w + '" aria-pressed="' + (own.indexOf(w) >= 0) + '">' + num(w) + ' kg</button>';
+    }).join('') + '<button class="chip" data-act="db-add">' + ic('plus', 18) + 'Other</button></div>';
+  }
+  function viewTest(id) {
+    var def = testDef(id), t = testRec(id), h = screenHead(def.name, 'Take your time. Everything saves as you go.');
+    h += '<div class="cards">';
+    if (T.msg && T.msg.r === 'test') { h += note('ok', esc(T.msg.text)); }
+    h += '<div class="card"><div class="card-pad"><div class="rows">' + rowBtn('t-date', 'Date', '', fmtDay(t.date), '') + '</div>' +
+      '<h3 class="sub-h">Body</h3><div class="rows">' + P.testBody.map(function (f) {
+        return rowBtn('tf', f.label, f.id === 'weight' || f.id === 'rhr' ? 'Always private' : '', t[f.id] != null ? num(t[f.id]) : null, f.unit, ' data-f="' + f.id + '"');
+      }).join('') + '</div></div></div>';
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Tests</h3><p class="muted small">After each one, tap Breath and give your breathlessness, 0 to 10.</p><div class="rows">' + P.testItems.map(function (f) {
+      var v = t[f.id], shown = v == null ? null : (f.timed ? clock(v) : num(v));
+      var sub = f.sub || '';
+      if (f.timed && t.timers && t.timers[f.id] && t.timers[f.id].t0) { sub = 'Timer running'; }
+      var out = '<div class="row pair">' + rowBtn('tf', f.label, sub, shown, f.timed ? '' : (f.unit || ''), ' data-f="' + f.id + '"') +
+        '<button class="chip-btn col" data-act="tb" data-f="' + f.id + '" aria-label="Breathlessness after ' + esc(f.label.toLowerCase()) + ': ' + (t.breath[f.id] != null ? t.breath[f.id] : 'not set') + '"><span>Breath</span>' + (t.breath[f.id] != null ? '<b>' + t.breath[f.id] + '</b>' : '<span class="muted">0 to 10</span>') + '</button></div>';
+      if (f.style) {
+        out += '<div class="seg" role="group" aria-label="Press-up style" style="align-self:start;justify-self:start"><button data-act="t-style" data-v="full" aria-pressed="' + (t.style === 'full') + '">Full</button><button data-act="t-style" data-v="bench" aria-pressed="' + (t.style === 'bench') + '">Hands on bench</button></div>';
+      }
+      if (f.countdown) { out += '<button class="chip-btn" data-act="t-count" style="justify-self:start">' + ic('timer', 20) + '2 min timer</button>'; }
+      return out;
+    }).join('') + '</div></div></div>';
+    h += '<div class="card"><div class="card-pad"><div class="rows"><button class="row" data-act="t-notes">' + ic('pen', 20) + '<span class="rl">Notes<small>Optional</small></span><span class="rv ' + (t.notes ? 'text' : 'empty') + '">' + (t.notes ? esc(t.notes) : 'Add') + '</span></button></div></div></div>';
+    var lifts = P.testItems.filter(function (f) { return f.lift && t[f.id] != null; });
+    if (t.saved || lifts.length) {
+      h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Starting weights</h3><p class="muted small">70% of each 10-rep weight, rounded down to a dumbbell you own.</p>';
+      if (!state.settings.dumbbells.length) { h += note('warn', 'Tick the dumbbells you own and the app will work these out.'); }
+      h += dumbbellChips();
+      if (t.saved) {
+        var sr = startRows();
+        h += sr.length ? startTable(sr) : '<p class="muted">Add a 10-rep weight above to see a starting weight.</p>';
+      } else { h += '<p class="muted">Save the test to see your starting weights.</p>'; }
+      h += '</div></div>';
+    }
+    h += '</div><div class="sticky-foot"><button class="btn" data-act="t-save" data-id="' + id + '">' + ic('tick') + (t.saved ? 'Save changes' : 'Save test') + '</button></div>';
+    if (t.saved) { h += '<a class="btn ghost" href="#/">Back to today</a>'; }
+    return h;
+  }
+
+  /* ================= Settings ================= */
+  function viewSettings() {
+    var s = state.settings, h = screenHead('Settings', '');
+    h += '<div class="cards">';
+    if (T.msg && T.msg.r === 'settings') { h += note('ok', esc(T.msg.text)); }
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Your dumbbells</h3><p class="muted small">Tick each weight you own. Starting weights and suggestions only use these.</p>' + dumbbellChips() + '</div></div>';
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Wheelchair</h3><button class="switch" role="switch" data-act="set-chair" aria-checked="' + !!s.hasChair + '"><span class="sl">I have a chair<small>Until this is on, chair intervals and long pushes show the band circuit.</small></span><span class="so">' + (s.hasChair ? 'On' : 'Off') + '</span><span class="sw"></span></button></div></div>';
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Tests</h3><div class="rows">' + P.tests.map(function (x) {
+      var r = state.tests[x.id];
+      return '<a class="row" href="#/test/' + x.id + '" style="text-decoration:none">' + ic('clip', 20) + '<span class="rl">' + esc(x.name) + '<small>' + (r && r.saved ? 'Saved ' + esc(fmtDay(r.date)) : 'Planned for ' + esc(fmtDay(x.dates[0]))) + '</small></span><span class="rv empty">Open</span></a>';
+    }).join('') + '</div></div></div>';
+    var dp = T.daybookPhase || exportPhaseDefault();
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Daybook file</h3><p class="muted small">Makes a text file of one phase of the plan for My Medical Daybook. In Daybook: Exercise, Add/Edit programme, then Add from a photo or PDF of the plan, and choose this file.</p>' +
+      '<div class="chips" role="group" aria-label="Phase to put in the file">' + EXPORT_PHASES.map(function (id) {
+        return '<button class="chip" data-act="dayb-phase" data-p="' + id + '" aria-pressed="' + (dp === id) + '">' + esc(P.phases[id].name) + '</button>';
+      }).join('') + '</div>' + (T.msg && T.msg.r === 'daybook' ? note(T.msg.kind || 'ok', esc(T.msg.text)) : '') +
+      '<button class="btn ghost" data-act="dayb-get">Get the Daybook file</button></div></div>';
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Try another day</h3><p class="muted small">For testing. The app pretends it is a different day so you can see and log any session. Anything you log is saved as real, so clear it afterwards if you were only trying things out.</p><div class="rows">' +
+      rowBtn('pretend', 'Pretend today is', '', state.ui.pretend ? fmtDay(state.ui.pretend) : null, '') + '</div>' +
+      (state.ui.pretend ? '<button class="btn ghost" data-act="pretend-off">Back to real today</button>' : '') + '</div></div>';
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Your data</h3><p class="muted small">Everything is saved on this device only.</p>' +
+      (T.confirm === 'clear' ? '<div class="note warn" role="status"><div class="grow">Clear every session, test and diary entry on this device? This cannot be undone.<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="clear-yes">Clear it all</button><button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
+        : '<button class="btn ghost" data-act="clear-ask">Clear all data</button>') + '</div></div>';
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">About</h3><p>26.2 Rounds, version ' + VERSION + '.</p><p class="muted small">This app records what happened. It is not medical advice. If you are worried, call 111 or your chemo helpline.</p></div></div>';
+    h += '</div>';
+    return h;
+  }
+
+  /* ================= Router and render ================= */
+  var route = { name: 'today' };
+  function parseHash() {
+    var parts = location.hash.replace(/^#\/?/, '').split('/');
+    if (parts[0] === 'session' && canLog(parts[1])) { return { name: 'session', iso: parts[1] }; }
+    if (parts[0] === 'test' && testDef(parts[1])) { return { name: 'test', id: parts[1] }; }
+    if (parts[0] === 'settings') { return { name: 'settings' }; }
+    return { name: 'today' };
+  }
+  function render(animate) {
+    var m = $('#main'), h, title = '26.2 Rounds';
+    if (route.name === 'session') { h = viewSession(route.iso); title = specFor(logFor(route.iso).kind).title + ' · 26.2 Rounds'; }
+    else if (route.name === 'test') { h = viewTest(route.id); title = testDef(route.id).name + ' · 26.2 Rounds'; }
+    else if (route.name === 'settings') { h = viewSettings(); title = 'Settings · 26.2 Rounds'; }
+    else { h = viewToday(); }
+    m.innerHTML = '<div class="' + (animate ? 'screen' : '') + '">' + h + '</div>';
+    document.title = title;
+    if (route.name === 'today') { afterToday(); } else { stagger(m); countUp(m); fillRings(m); }
+  }
+  function refresh() {
+    var key = keyOf(document.activeElement), y = window.scrollY;
+    render(false);
+    window.scrollTo(0, y);
+    if (key) { focusKey(key); }
+  }
+  var firstLoad = true;
+  function navigate() {
+    var wanted = location.hash;
+    route = parseHash();
+    if (route.name === 'today' && wanted && wanted !== '#/' && wanted !== '#') {
+      history.replaceState(null, '', location.pathname + location.search + '#/');
+    }
+    seen.clear(); counted.clear();
+    T.confirm = null; T.openEx = null;
+    if (T.msg && !(route.name === 'today' && T.msg.r === 'session')) { T.msg = null; }
+    render(true);
+    window.scrollTo(0, 0);
+    if (!firstLoad) { var hd = $('#main h2'); if (hd) { hd.focus({ preventScroll: true }); } }
+    firstLoad = false;
+  }
+  function go(hash) { if (location.hash === hash) { navigate(); } else { location.hash = hash; } }
+
+  /* ================= Actions ================= */
+  function exRef(el) { var L = logFor(route.iso), id = el.dataset.ex; return { L: L, id: id, e: L.ex[id], i: +el.dataset.i, b: specFor(L.kind, L.phase, L.mins).blocks.filter(function (b) { return b.id === id; })[0] }; }
+  function afterSet(x) {
+    T.openEx = x.id;
+    commit(route.iso);
+  }
+  function testField(id) { return P.testBody.concat(P.testItems).filter(function (f) { return f.id === id; })[0]; }
+
+  var A = {
+    /* tools */
+    'tool-x': function () { closeTool(); },
+    'tool-ok': function () { toolOk(); },
+    'kp': function (el) { tool.press(el.dataset.k); },
+    'scale': function (el) { tool.pick(+el.dataset.v); },
+    'tm-go': function () { tool.go(); },
+    'tm-reset': function () { tool.reset(); },
+    'tm-type': function () { tool.type(); },
+
+    /* today */
+    'view': function (el) { setView(el.dataset.v); },
+    'histn': function (el) { state.ui.histN = +el.dataset.n; save(); paintDiary(); },
+    'step': function (el) { stepDay(+el.dataset.n); },
+    'goto-today': function (el) { if (state.ui.focus === today()) { shudder(el); } else { setFocusDay(today()); } },
+    'focus': function (el) { setFocusDay(el.dataset.iso); },
+    'region': function (el) { openRegion(el.dataset.r); },
+    'ack-chemo': function () { state.plan.chemo.forEach(function (c) { var g = diffDays(P.race, c); if (g >= 0 && g <= 7) { state.plan.ack[c] = true; } }); save(); paintRegion('session'); },
+    'pretend-off': function () { state.ui.pretend = null; state.ui.focus = null; save(); refresh(); },
+
+    /* how I feel */
+    'feel': function (el) { state.ui.draft.feeling = +el.dataset.v; T.msg = null; save(); paintRegion('feel'); },
+    'energy': function (el) { state.ui.draft.energy = +el.dataset.v; save(); paintRegion('feel'); },
+    'feel-note': function () { openText({ title: 'Diary note', label: 'How is it going?', value: state.ui.draft.text, max: 1000, onOk: function (v) { state.ui.draft.text = v; save(); } }); },
+    'feel-save': function (el) {
+      var d = state.ui.draft;
+      if (!d.feeling) { shudder(el); T.msg = { r: 'feel', kind: 'warn', text: 'Pick a face first.' }; paintRegion('feel'); return; }
+      state.diary.push({ id: 'd' + Date.now(), date: today(), time: timeNow(), feeling: d.feeling, energy: d.energy, text: d.text, shared: false });
+      state.ui.draft = { feeling: null, energy: null, text: '' };
+      T.msg = { r: 'feel', text: 'Entry saved. Private.' };
+      save(); paintRegion('feel'); paintSlices();
+      say('Entry saved. Private.');
+    },
+    'entry-ask': function (el) { T.confirm = 'entry:' + el.dataset.id; paintRegion('feel'); focusKey('act=entry-keep|id=' + el.dataset.id); },
+    'entry-keep': function () { T.confirm = null; paintRegion('feel'); },
+    'entry-del': function (el) {
+      state.diary = state.diary.filter(function (e) { return e.id !== el.dataset.id; });
+      T.confirm = null; T.msg = { r: 'feel', text: 'Entry deleted.' };
+      save(); paintRegion('feel'); paintSlices();
+    },
+
+    /* session logging */
+    'ex': function (el) { T.openEx = T.openEx === el.dataset.ex || (T.openEx == null && el.getAttribute('aria-expanded') === 'true') ? '' : el.dataset.ex; refresh(); },
+    'warm': function (el) { var L = logFor(route.iso); L.warm[+el.dataset.i] = el.checked; commit(route.iso); },
+    'tick': function (el) {
+      var x = exRef(el), s = x.e.sets[x.i];
+      if (!s.done && x.b.mode === 'db' && s.kg == null) { A.kg(el, true); return; }
+      s.done = !s.done; afterSet(x); refresh();
+    },
+    'reps': function (el) {
+      var x = exRef(el), s = x.e.sets[x.i], rounds = x.id === 'bag-rounds';
+      openKeypad({ title: x.b.name + (x.e.sets.length > 1 ? ': set ' + (x.i + 1) : ''), cue: rounds ? 'ROUNDS' : 'REPS', unit: x.b.unit, value: s.r, max: rounds ? 20 : 200, onOk: function (v) { s.r = v; afterSet(x); } });
+    },
+    'kg': function (el, thenDone) {
+      var x = exRef(el), s = x.e.sets[x.i];
+      openKeypad({ title: x.b.name + ': weight', cue: 'KG', unit: 'kg', value: s.kg, dec: true, max: 60, onOk: function (v) {
+        var old = s.kg; s.kg = v;
+        x.e.sets.forEach(function (o, j) { if (j > x.i && !o.done && (o.kg == null || o.kg === old)) { o.kg = v; } });
+        if (thenDone === true) { s.done = true; }
+        afterSet(x);
+      } });
+    },
+    'secs': function (el) {
+      var x = exRef(el), s = x.e.sets[x.i], key = x.id + ':' + x.i, title = x.b.name + (x.e.sets.length > 1 ? ': ' + (x.i + 1) + ' of ' + x.e.sets.length : '');
+      function saveSecs(v) { s.s = v; s.done = true; afterSet(x); }
+      openTimer({
+        title: title, target: x.b.lo,
+        slot: { get: function () { return x.L.timers[key]; }, set: function (v) { if (v) { x.L.timers[key] = v; } else { delete x.L.timers[key]; } commit(route.iso); } },
+        type: function () { openKeypad({ title: title, cue: 'SECS', unit: 'sec', value: s.s, max: 3600, onOk: saveSecs }); },
+        onOk: saveSecs
+      });
+    },
+    'effort': function (el) {
+      var x = exRef(el);
+      openScale({ title: x.b.name + ': effort', value: x.e.effort, min: EFFORT.min, max: EFFORT.max, low: EFFORT.low, high: EFFORT.high, onOk: function (v) {
+        x.e.effort = v; commit(route.iso);
+        if (exDone(x.e)) { T.openEx = null; } else { T.openEx = x.id; }
+      } });
+    },
+    'addset': function (el) { var x = exRef(el), last = x.e.sets[x.e.sets.length - 1], c = JSON.parse(JSON.stringify(last)); c.done = false; x.e.sets.push(c); afterSet(x); refresh(); },
+    'rmset': function (el) { var x = exRef(el); if (x.e.sets.length < 2) { shudder(el); return; } x.e.sets.pop(); afterSet(x); refresh(); },
+    'p-mins': function () {
+      var L = logFor(route.iso);
+      openKeypad({ title: 'Time pushed', cue: 'MINS', unit: 'min', value: L.push.secs ? Math.round(L.push.secs / 60) : null, max: 600, onOk: function (v) { L.push.secs = v * 60; delete L.timers.push; commit(route.iso); } });
+    },
+    'p-timer': function () {
+      var L = logFor(route.iso);
+      openTimer({ title: 'Push timer', target: L.mins ? L.mins * 60 : 0,
+        slot: { get: function () { return L.timers.push; }, set: function (v) { if (v) { L.timers.push = v; } else { delete L.timers.push; } commit(route.iso); } },
+        type: function () { A['p-mins'](); },
+        onOk: function (secs) { L.push.secs = secs; commit(route.iso); } });
+    },
+    'p-miles': function () { var L = logFor(route.iso); openKeypad({ title: 'Distance', cue: 'MILES', unit: 'miles', value: L.push.miles, dec: true, max: 60, onOk: function (v) { L.push.miles = v; commit(route.iso); } }); },
+    'p-route': function () { var L = logFor(route.iso); openText({ title: 'Route', label: 'Where did you go?', value: L.push.route, max: 300, onOk: function (v) { L.push.route = v; commit(route.iso); } }); },
+    'p-steve': function () { var L = logFor(route.iso); L.push.steve = !L.push.steve; commit(route.iso); refresh(); },
+    'y-mins': function () { var L = logFor(route.iso); openKeypad({ title: 'Yoga time', cue: 'MINS', unit: 'min', value: L.yoga.secs ? Math.round(L.yoga.secs / 60) : null, max: 180, onOk: function (v) { L.yoga.secs = v * 60; delete L.timers.yoga; commit(route.iso); } }); },
+    'y-timer': function () {
+      var L = logFor(route.iso);
+      openTimer({ title: 'Yoga timer', down: P.sessions.yoga.mins * 60,
+        slot: { get: function () { return L.timers.yoga; }, set: function (v) { if (v) { L.timers.yoga = v; } else { delete L.timers.yoga; } commit(route.iso); } },
+        type: function () { A['y-mins'](); },
+        onOk: function (secs) { L.yoga.secs = secs; commit(route.iso); } });
+    },
+    'w-effort': function () { var L = logFor(route.iso); openScale({ title: 'Overall effort', value: L.effort, min: EFFORT.min, max: EFFORT.max, low: EFFORT.low, high: EFFORT.high, onOk: function (v) { L.effort = v; commit(route.iso); } }); },
+    'w-breath': function () { var L = logFor(route.iso); openScale({ title: 'Breathlessness', value: L.breath, min: BREATH.min, max: BREATH.max, low: BREATH.low, high: BREATH.high, onOk: function (v) { L.breath = v; commit(route.iso); } }); },
+    'w-note': function () { var L = logFor(route.iso); openText({ title: 'Session note', label: 'Anything worth remembering?', value: L.note, max: 600, onOk: function (v) { L.note = v; commit(route.iso); } }); },
+    'finish': function (el) {
+      var L = logFor(route.iso), firstEver = totalDone() === 0;
+      if (!logHasContent(L)) { shudder(el); T.msg = { r: 'finish', text: L.push ? 'Add the time you pushed, then save.' : 'Nothing is ticked yet. Tick what you did, then save.' }; refresh(); return; }
+      var was = L.status;
+      L.status = 'done'; L.doneAt = L.doneAt || Date.now();
+      commit(route.iso);
+      state.ui.focus = route.iso <= today() ? route.iso : today(); state.ui.focusOn = today(); state.ui.region = 'session'; save();
+      T.msg = { r: 'session', text: was === 'done' ? 'Changes saved.' : (firstEver ? 'First session saved. Nice work.' : 'Session saved. Nice work.') };
+      say(T.msg.text);
+      go('#/');
+    },
+    'log-ask': function () { T.confirm = 'log'; refresh(); focusKey('act=log-keep'); },
+    'log-keep': function () { T.confirm = null; refresh(); },
+    'log-del': function () {
+      delete state.sessions[route.iso]; delete T.drafts[route.iso]; save();
+      T.msg = { r: 'session', text: 'Log cleared.' };
+      go('#/');
+    },
+
+    /* test */
+    't-date': function () { var id = route.id; openDate({ title: 'Test date', value: testRec(id).date, min: addDays(P.start, -14), max: P.race, onOk: function (v) { setTest(id, function (t) { t.date = v; }); } }); },
+    'tf': function (el) {
+      var id = route.id, f = testField(el.dataset.f), t = testRec(id);
+      function put(v) { setTest(id, function (r) { r[f.id] = v; }); }
+      function typeIt() { openKeypad({ title: f.label, cue: f.cue, unit: f.unit, value: t[f.id], dec: f.dec, max: f.max, onOk: put }); }
+      if (f.scale) { openScale({ title: f.label, value: t[f.id], min: f.scale[0], max: f.scale[1], low: EFFORT.low, high: EFFORT.high, onOk: put }); }
+      else if (f.timed) {
+        openTimer({ title: f.label, cap: f.max,
+          slot: { get: function () { return testRec(id).timers ? testRec(id).timers[f.id] : null; }, set: function (v) { setTest(id, function (r) { r.timers = r.timers || {}; if (v) { r.timers[f.id] = v; } else { delete r.timers[f.id]; } }); } },
+          type: typeIt, onOk: put });
+      } else { typeIt(); }
+    },
+    'tb': function (el) {
+      var id = route.id, f = testField(el.dataset.f);
+      openScale({ title: 'Breathlessness after ' + f.label.toLowerCase(), value: testRec(id).breath[f.id], min: BREATH.min, max: BREATH.max, low: BREATH.low, high: BREATH.high, onOk: function (v) { setTest(id, function (r) { r.breath[f.id] = v; }); } });
+    },
+    't-style': function (el) { setTest(route.id, function (r) { r.style = el.dataset.v; }); refresh(); },
+    't-count': function () { openTimer({ title: 'Band push stroke: 2 minutes', down: 120, noValue: true, onOk: function () {} }); },
+    't-notes': function () { var id = route.id; openText({ title: 'Test notes', label: 'Anything to remember about this test?', value: testRec(id).notes, max: 800, onOk: function (v) { setTest(id, function (r) { r.notes = v; }); } }); },
+    't-save': function (el) {
+      var id = route.id, t = testRec(id), any = P.testBody.concat(P.testItems).some(function (f) { return t[f.id] != null; });
+      if (!any) { shudder(el); T.msg = { r: 'test', text: 'Nothing entered yet. Tap a row to add a result.' }; refresh(); return; }
+      var first = !t.saved;
+      setTest(id, function (r) { r.saved = true; r.savedAt = r.savedAt || Date.now(); });
+      T.msg = { r: 'test', text: first ? testDef(id).name + ' saved. Nice work.' : 'Changes saved.' };
+      say(T.msg.text);
+      refresh();
+      var card = $('#main .note.ok'); if (card) { card.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' }); }
+    },
+
+    /* dumbbells and settings */
+    'db': function (el) {
+      var w = +el.dataset.w, own = state.settings.dumbbells, i = own.indexOf(w);
+      if (i >= 0) { own.splice(i, 1); } else { own.push(w); own.sort(function (a, b) { return a - b; }); }
+      save(); refresh();
+    },
+    'db-add': function () {
+      openKeypad({ title: 'Another dumbbell', cue: 'KG', unit: 'kg', dec: true, max: 60, onOk: function (v) {
+        if (v > 0 && state.settings.dumbbells.indexOf(v) < 0) { state.settings.dumbbells.push(v); state.settings.dumbbells.sort(function (a, b) { return a - b; }); save(); }
+      } });
+    },
+    'dayb-phase': function (el) { T.daybookPhase = el.dataset.p; T.msg = null; refresh(); },
+    'dayb-get': function () {
+      var id = T.daybookPhase || exportPhaseDefault(), name = '26-2-rounds-' + id + '-daybook.txt';
+      deliverFile(name, daybookText(id), function (ok) {
+        if (ok === null) { return; }
+        T.msg = ok ? { r: 'daybook', text: 'File ready: ' + name + '. Add it in Daybook, then check what it read before you tick Add.' }
+          : { r: 'daybook', kind: 'warn', text: 'This browser would not make the file. Try again in Safari or Chrome.' };
+        refresh();
+      });
+    },
+    'set-chair': function () { state.settings.hasChair = !state.settings.hasChair; save(); refresh(); },
+    'pretend': function () {
+      openDate({ title: 'Pretend today is', value: state.ui.pretend || realToday(), min: addDays(P.start, -7), max: addDays(P.race, 7), onOk: function (v) {
+        state.ui.pretend = v === realToday() ? null : v; state.ui.focus = null; save();
+        T.msg = { r: 'settings', text: state.ui.pretend ? 'The app now thinks it is ' + fmtLong(v) + '.' : 'Back to real today.' };
+      } });
+    },
+    'clear-ask': function () { T.confirm = 'clear'; refresh(); focusKey('act=clear-no'); },
+    'clear-no': function () { T.confirm = null; refresh(); },
+    'clear-yes': function () {
+      state = fresh(); T.drafts = {}; T.testDrafts = {}; T.confirm = null; save();
+      T.msg = { r: 'settings', text: 'All data cleared.' };
+      refresh();
+    }
+  };
+
+  /* ================= Events ================= */
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest ? e.target.closest('[data-act]') : null;
+    if (!el || el.tagName === 'INPUT') { return; }
+    var fn = A[el.dataset.act];
+    if (fn) { e.preventDefault(); fn(el); }
+  });
+  document.addEventListener('change', function (e) {
+    var el = e.target;
+    if (el && el.dataset && el.dataset.act === 'warm') { A.warm(el); }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (!tool) { return; }
+    if (e.key === 'Escape') { e.preventDefault(); closeTool(); return; }
+    if (e.key === 'Tab') {
+      var f = $$('#tool button, #tool textarea, #tool input').filter(function (x) { return !x.disabled && x.offsetParent !== null; });
+      if (!f.length) { return; }
+      var first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !$('#tool').contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      return;
+    }
+    if (tool.onKey && !e.ctrlKey && !e.metaKey && !e.altKey && tool.onKey(e)) { e.preventDefault(); }
+  });
+  window.addEventListener('popstate', function () { if (tool) { closeTool(true); } });
+  window.addEventListener('hashchange', function () { if (tool) { closeTool(true); } navigate(); });
+  var resizeT = null, lastW = window.innerWidth;
+  window.addEventListener('resize', function () {
+    if (window.innerWidth === lastW) { return; }
+    lastW = window.innerWidth;
+    clearTimeout(resizeT);
+    resizeT = setTimeout(function () { if (route.name === 'today' && !tool) { paintDiary(); } }, 150);
+  });
+  /* If the app is left open overnight, move on to the new day when it is next looked at */
+  var openedOn = realToday();
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && realToday() !== openedOn) { openedOn = realToday(); if (!tool) { refresh(); } }
+  });
+
+  /* ================= Start ================= */
+  function logoFallback(img) {
+    var s = document.createElement('span');
+    s.className = 'pc-name';
+    s.textContent = 'Pancreatic Cancer UK';
+    if (img.parentNode) { img.parentNode.replaceChild(s, img); }
+  }
+  $$('img[data-logo]').forEach(function (img) {
+    if (img.complete && !img.naturalWidth) { logoFallback(img); }
+    else { img.addEventListener('error', function () { logoFallback(img); }); }
+  });
+  $('#gear').innerHTML = ic('sliders', 26);
+  $('#ver').textContent = 'Version ' + VERSION;
+  navigate();
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () { /* offline support is a bonus */ }); });
+  }
+})();
