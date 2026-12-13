@@ -52,9 +52,10 @@ var PLAN = {
   },
 
   /* 7.4 Weeks. "long" is the Sunday long push in minutes.
-     "days" overrides the weekly template for that week only. */
+     "days" overrides the weekly template for that week only.
+     "pin" weeks stay on their calendar dates when a week is repeated. */
   weeks: [
-    { n: 0, phase: 'test', long: null,
+    { n: 0, phase: 'test', long: null, pin: true,
       days: { 0: { kind: 'test', test: 'start' }, 1: { kind: 'test', test: 'start' },
               3: { kind: 'rest' }, 4: { kind: 'rest' }, 6: { kind: 'rest' } },
       note: 'Test week. Training starts on Monday 21 December.' },
@@ -63,7 +64,7 @@ var PLAN = {
     { n: 3, phase: 'foundation', long: 20 },
     { n: 4, phase: 'foundation', long: 30 },
     { n: 5, phase: 'foundation', long: 40 },
-    { n: 6, phase: 'away', long: null,
+    { n: 6, phase: 'away', long: null, pin: true,
       days: { 0: { kind: 'travel' }, 3: { kind: 'travel' }, 4: { kind: 'travel' }, 6: { kind: 'rest' } },
       note: 'Lighter week. No long push.' },
     { n: 7, phase: 'build', long: 45 },
@@ -76,7 +77,7 @@ var PLAN = {
     { n: 14, phase: 'race', long: 120 },
     { n: 15, phase: 'race', long: 180, longNote: 'With Steve. Mark pushes 120 min of the 180.' },
     { n: 16, phase: 'taper', long: 90 },
-    { n: 17, phase: 'taper', long: null,
+    { n: 17, phase: 'taper', long: null, pin: true,
       days: { 2: { kind: 'easy', mins: 20 }, 4: { kind: 'easy', mins: 20 }, 6: { kind: 'race' } } }
   ],
 
@@ -109,8 +110,42 @@ var PLAN = {
     long: 'Effort 5 to 6. You should be able to chat the whole way.',
     fuel: 'After the first hour: 30 to 60 g carbs an hour, plus water with electrolytes.',
     fuelFromWeek: 8,
-    noChair: 'Band circuit until "I have a chair" is ticked in Settings.'
+    noChair: 'Band circuit until "I have a chair" is ticked in Settings.',
+    easy: 'Easy day after chemo',
+    cancelled: 'A cancelled session is not moved to another day.',
+    endRounds: 'The bag is losing.'
   },
+
+  /* 6.4 The safety card. Fixed text, shown word for word. Do not edit
+     without Mark's say-so. */
+  safety: {
+    title: "Something's not right",
+    items: [
+      { lead: 'Stop now and call 999', text: 'if you have chest pain, sudden or severe breathlessness, cough up blood, faint, or have sudden weakness on one side.' },
+      { lead: 'Call your acute oncology or chemo helpline', text: 'if you have a temperature at or above the level your team gave you, new pain or swelling in one calf, unusual bleeding or bruising, or black stools.' },
+      { lead: 'Otherwise:', text: 'stop the session, rest, and log how you feel. We will test and adjust.' }
+    ],
+    foot: 'This is not medical advice.'
+  },
+
+  /* 6.1 Optional reasons for cancelling a day, and for stopping early */
+  cancelReasons: [
+    { id: 'unwell', label: 'Unwell' },
+    { id: 'busy', label: 'Busy' },
+    { id: 'away', label: 'Away' },
+    { id: 'other', label: 'Other' }
+  ],
+  stopReasons: [
+    { id: 'unwell', label: 'Felt unwell' },
+    { id: 'pain', label: 'Pain' },
+    { id: 'breath', label: 'Out of breath' },
+    { id: 'tired', label: 'Too tired' },
+    { id: 'other', label: 'Other' }
+  ],
+
+  /* 6.3 Round timer: seconds of "get ready" before round 1, and when the
+     warning sounds before the end of a round or a rest */
+  roundTimer: { ready: 10, warn: 10 },
 
   /* 7.5 Warm-up for all strength and chair sessions (8 min) */
   warmup: [
@@ -136,7 +171,7 @@ var PLAN = {
     'band-pulldown': { name: 'Band straight-arm pulldown', cue: 'Drives the push', mode: 'reps' },
     'curl': { name: 'Dumbbell biceps curl', cue: 'The buildings', mode: 'db', start: 'curl10', direct: true },
     'hammer': { name: 'Hammer curl', cue: 'Forearms and grip', mode: 'db', start: 'curl10', direct: false },
-    'shrug': { name: 'Dumbbell shrugs', cue: 'Up to 20 kg', mode: 'db' },
+    'shrug': { name: 'Dumbbell shrugs', cue: 'Up to 20 kg', mode: 'db', maxKg: 20 },
     'band-pullapart': { name: 'Band pull-aparts', cue: '', mode: 'reps' },
     'farmer': { name: "Farmer's hold", cue: 'Stand tall', mode: 'timed' },
     'sideplank': { name: 'Side plank', cue: 'Forearm', mode: 'timed' },

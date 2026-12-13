@@ -44,7 +44,7 @@
 
 /* ---------- Base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
-html { font-size: 100%; -webkit-text-size-adjust: 100%; scroll-padding-bottom: 96px; }
+html { font-size: 100%; -webkit-text-size-adjust: 100%; scroll-padding-bottom: 150px; }
 body {
   margin: 0; background: var(--bg); color: var(--ink);
   font-family: var(--body); font-size: 1.0625rem; line-height: 1.5;
@@ -76,7 +76,7 @@ img { max-width: 100%; }
 .brand { display: flex; align-items: center; gap: 10px; color: #FFFFFF; text-decoration: none; margin-right: auto; min-height: 48px; border-radius: 12px; }
 .brand h1 { color: #FFFFFF; font-size: 1.5rem; letter-spacing: .01em; }
 .brand .rib { background: #FFFFFF; border-radius: 12px; padding: 4px; }
-.icon-btn { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 14px; color: inherit; transition: background var(--t), transform 120ms; }
+.icon-btn { flex: none; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 14px; color: inherit; transition: background var(--t), transform 120ms; }
 .icon-btn:active { transform: scale(.94); }
 .top .icon-btn:hover { background: rgba(255, 255, 255, .12); }
 .aid { background: var(--surface); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: center; gap: 12px; padding: 10px 16px; color: var(--muted); font-size: .9375rem; font-weight: 500; }
@@ -368,9 +368,51 @@ body.tooling #app { filter: blur(9px); }
 .tm-sub { text-align: center; color: var(--muted); font-weight: 500; min-height: 1.5em; }
 .tm-go { min-height: 96px; font-size: 1.5rem; font-family: var(--head); }
 .tm-go.running { background: var(--deep); }
-.tool textarea, .tool-in textarea, .tool-in input[type="date"] { width: 100%; border: 2px solid var(--purple); border-radius: 16px; padding: 14px; background: var(--surface); font-size: 1.125rem; min-height: 60px; }
+.tool textarea, .tool-in textarea, .tool-in input[type="date"], .tool-in input[type="tel"] { width: 100%; border: 2px solid var(--purple); border-radius: 16px; padding: 14px; background: var(--surface); font-size: 1.125rem; min-height: 60px; }
 .tool-in textarea { min-height: 220px; resize: vertical; line-height: 1.5; }
 .tool-in label { font-weight: 600; color: var(--deep); }
+
+/* ---------- Stage 2: plan changes, nudges, safety card, round timer ---------- */
+.btn.alert { background: var(--surface); color: var(--red); box-shadow: inset 0 0 0 2px var(--red); font-size: 1rem; }
+.btn.alert:hover { background: var(--red-fill); }
+.foot-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.foot-row > .btn { flex: 1 1 9rem; width: auto; padding-left: 12px; padding-right: 12px; }
+.daytools { display: grid; gap: 8px; justify-items: start; }
+.daybox { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; width: 100%; }
+.link-btn .chev { transition: transform var(--t); }
+.link-btn[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.note.offer .grow { display: grid; gap: 10px; }
+.plain { list-style: disc; padding-left: 1.2em; display: grid; gap: 4px; }
+.moves { width: 100%; border-collapse: collapse; font-size: .9375rem; }
+.moves caption { text-align: left; font-weight: 600; padding-bottom: 4px; }
+.moves th, .moves td { text-align: left; padding: 6px 8px 6px 0; border-top: 1px solid var(--edge); font-weight: 500; }
+.moves thead th { font-weight: 600; border-top: 0; }
+.plist { border-top: 1px solid var(--line); }
+.prow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.prow .pl { flex: 1 1 9rem; min-width: 0; font-weight: 600; color: var(--deep); }
+.prow .pl small { display: block; font-weight: 400; color: var(--muted); font-size: .9375rem; }
+.prow .pb { display: flex; flex-wrap: wrap; gap: 8px; }
+.prow > .note { flex: 1 1 100%; }
+.ex-up { display: inline-flex; align-items: center; gap: 4px; font-family: var(--body); font-weight: 600; font-size: .9375rem; color: var(--done); background: var(--done-fill); border-radius: 999px; padding: 3px 10px 3px 7px; }
+.safety { display: grid; gap: 12px; }
+.calls { display: grid; gap: 10px; margin-top: 4px; }
+.calls .btn small { display: block; font-weight: 500; font-size: .9375rem; }
+.rnd { border-radius: 24px; border: 3px solid var(--edge); background: var(--surface); color: var(--deep); padding: 18px 14px; display: grid; gap: 6px; text-align: center; justify-items: center; }
+.rnd[data-seg="work"] { background: var(--deep); border-color: var(--deep); color: #FFFFFF; }
+.rnd[data-seg="rest"] { background: var(--done-fill); border-color: var(--done); }
+.rnd[data-seg="ready"] { background: var(--amber-fill); border-color: var(--amber); }
+.rnd.paused { border-style: dashed; border-color: var(--edge); }
+.rnd.warn { border-color: #E08A00; }
+.rnd-phase { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.rnd-theme { font-family: var(--head); font-weight: 600; font-size: 1.5rem; line-height: 1.2; }
+.rnd-what { min-height: 3em; max-width: 32ch; }
+.rnd-time { font-family: var(--head); font-weight: 600; font-size: min(7.5rem, 32vw); line-height: 1; font-variant-numeric: tabular-nums; }
+.rnd-cue { min-height: 2em; display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.rnd[data-seg="work"] .rnd-cue { color: #FFD27A; }
+.rnd.flash { animation: rnd-flash 700ms ease-out; }
+@keyframes rnd-flash { 0% { transform: scale(1.04); box-shadow: 0 0 0 0 rgba(113, 0, 254, .7); } 100% { transform: none; box-shadow: 0 0 0 28px rgba(113, 0, 254, 0); } }
+.rnd-ctl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.tool-in textarea.short { min-height: 110px; }
 
 /* ---------- Wider screens ---------- */
 @media (min-width: 600px) {
@@ -423,7 +465,7 @@ body.tooling #app { filter: blur(9px); }
 <div id="tool" hidden></div>
 <div id="live" class="vh" aria-live="polite" role="status"></div>
 <noscript><p style="padding:24px">26.2 Rounds needs JavaScript switched on to work.</p></noscript>
-<script src="content/plan.js?v=0.1.7"></script>
-<script src="js/scripts.js?v=0.1.7"></script>
+<script src="content/plan.js?v=0.2.0"></script>
+<script src="js/scripts.js?v=0.2.0"></script>
 </body>
 </html>
