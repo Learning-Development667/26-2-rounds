@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.1.1';
+  var VERSION = '0.1.2';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 1;
@@ -55,15 +55,82 @@
   }
   function migrate(s) {
     var f = fresh();
-    if (!s || typeof s !== 'object') { return f; }
+    if (!s || typeof s !== 'object' || Array.isArray(s)) { return f; }
     /* Version steps go here as the schema grows: if (s.v < 2) { ... } */
+    function obj(x) { return x && typeof x === 'object' && !Array.isArray(x); }
+    function numOr(x, d) { x = typeof x === 'number' ? x : parseFloat(x); return isFinite(x) ? x : d; }
     ['settings', 'plan', 'ui'].forEach(function (k) {
-      s[k] = s[k] && typeof s[k] === 'object' ? s[k] : {};
-      Object.keys(f[k]).forEach(function (j) { if (s[k][j] === undefined) { s[k][j] = f[k][j]; } });
+      s[k] = obj(s[k]) ? s[k] : {};
+      Object.keys(f[k]).forEach(function (j) {
+        var want = f[k][j], got = s[k][j];
+        if (got === undefined || Array.isArray(want) !== Array.isArray(got) || (want !== null && typeof want !== typeof got)) { s[k][j] = want; }
+      });
     });
-    ['sessions', 'tests'].forEach(function (k) { if (!s[k] || typeof s[k] !== 'object') { s[k] = {}; } });
-    if (!Array.isArray(s.diary)) { s.diary = []; }
-    if (!s.ui.draft || typeof s.ui.draft !== 'object') { s.ui.draft = f.ui.draft; }
+    /* Saved data is checked on the way in, so a damaged or hand-edited copy cannot break a screen */
+    s.settings.dumbbells = s.settings.dumbbells.map(function (w) { return numOr(w, 0); }).filter(function (w, i, a) { return w > 0 && w <= 60 && a.indexOf(w) === i; }).sort(function (x, y) { return x - y; });
+    s.plan.chemo = s.plan.chemo.filter(function (d) { return isIso(d); });
+    s.plan.away = s.plan.away.filter(function (r) { return obj(r) && isIso(r.from) && isIso(r.to); });
+    s.plan.repeats = s.plan.repeats.filter(function (n) { return typeof n === 'number'; });
+    s.ui.pretend = isIso(s.ui.pretend) ? s.ui.pretend : null;
+    s.ui.focus = isIso(s.ui.focus) ? s.ui.focus : null;
+    s.ui.region = ['session', 'feel', 'progress', 'supporters'].indexOf(s.ui.region) >= 0 ? s.ui.region : 'session';
+    s.ui.view = s.ui.view === 'history' ? 'history' : 'diary';
+    s.ui.histN = [7, 14, 21].indexOf(s.ui.histN) >= 0 ? s.ui.histN : 14;
+    var dr = obj(s.ui.draft) ? s.ui.draft : {};
+    s.ui.draft = { feeling: dr.feeling >= 1 && dr.feeling <= 5 ? Math.round(dr.feeling) : null, energy: dr.energy >= 1 && dr.energy <= 5 ? Math.round(dr.energy) : null, text: typeof dr.text === 'string' ? dr.text : '' };
+    s.diary = (Array.isArray(s.diary) ? s.diary : []).filter(function (e) { return obj(e) && isIso(e.date) && e.feeling >= 1 && e.feeling <= 5; }).map(function (e, i) {
+      return { id: /^d\d+$/.test(e.id) ? e.id : 'd' + i + '0' + Date.now(), date: e.date, time: /^\d\d:\d\d$/.test(e.time) ? e.time : '00:00', feeling: Math.round(e.feeling), energy: e.energy >= 1 && e.energy <= 5 ? Math.round(e.energy) : null, text: typeof e.text === 'string' ? e.text : '', shared: e.shared === true };
+    });
+    var sess = obj(s.sessions) ? s.sessions : {};
+    s.sessions = {};
+    Object.keys(sess).forEach(function (k) {
+      var L = sess[k];
+      if (!isIso(k) || !obj(L) || !P.sessions[L.kind]) { return; }
+      var ex = obj(L.ex) ? L.ex : {};
+      L.ex = {};
+      Object.keys(ex).forEach(function (id) {
+        if (!P.exercises[id] || !obj(ex[id]) || !Array.isArray(ex[id].sets)) { return; }
+        L.ex[id] = {
+          effort: ex[id].effort == null ? null : clamp(Math.round(numOr(ex[id].effort, 1)), 1, 10),
+          sets: ex[id].sets.filter(obj).map(function (t) {
+            var o = { done: t.done === true };
+            if (t.s != null) { o.s = Math.max(0, Math.round(numOr(t.s, 0))); }
+            if (t.r != null) { o.r = Math.max(0, Math.round(numOr(t.r, 0))); }
+            if (t.kg !== undefined) { o.kg = t.kg == null ? null : numOr(t.kg, null); }
+            return o;
+          })
+        };
+      });
+      L.phase = P.phases[L.phase] ? L.phase : null;
+      L.week = typeof L.week === 'number' ? L.week : null;
+      L.mins = L.mins == null ? null : numOr(L.mins, null);
+      L.longNote = typeof L.longNote === 'string' ? L.longNote : '';
+      L.status = ['progress', 'done', 'stopped'].indexOf(L.status) >= 0 ? L.status : 'progress';
+      L.warm = Array.isArray(L.warm) ? L.warm.map(function (w) { return w === true; }) : [];
+      L.timers = obj(L.timers) ? L.timers : {};
+      L.effort = L.effort == null ? null : clamp(Math.round(numOr(L.effort, 1)), 1, 10);
+      L.breath = L.breath == null ? null : clamp(Math.round(numOr(L.breath, 0)), 0, 10);
+      L.note = typeof L.note === 'string' ? L.note : '';
+      if (L.push !== undefined || L.kind === 'long' || L.kind === 'easy' || L.kind === 'race') {
+        var pu = obj(L.push) ? L.push : {};
+        L.push = { secs: pu.secs == null ? null : numOr(pu.secs, null), miles: pu.miles == null ? null : numOr(pu.miles, null), route: typeof pu.route === 'string' ? pu.route : '', steve: pu.steve === true };
+      }
+      if (L.yoga !== undefined || L.kind === 'yoga') { L.yoga = { secs: obj(L.yoga) && L.yoga.secs != null ? numOr(L.yoga.secs, null) : null }; }
+      s.sessions[k] = L;
+    });
+    var tests = obj(s.tests) ? s.tests : {};
+    s.tests = {};
+    P.tests.forEach(function (d) {
+      var r = tests[d.id];
+      if (!obj(r)) { return; }
+      var out = { date: isIso(r.date) ? r.date : d.dates[0], style: r.style === 'bench' ? 'bench' : 'full', breath: {}, notes: typeof r.notes === 'string' ? r.notes : '', timers: obj(r.timers) ? r.timers : {}, saved: r.saved === true };
+      if (r.savedAt) { out.savedAt = numOr(r.savedAt, Date.now()); }
+      P.testBody.concat(P.testItems).forEach(function (fd) {
+        if (r[fd.id] != null && isFinite(numOr(r[fd.id], NaN))) { out[fd.id] = numOr(r[fd.id], 0); }
+        if (obj(r.breath) && r.breath[fd.id] != null) { out.breath[fd.id] = clamp(Math.round(numOr(r.breath[fd.id], 0)), 0, 10); }
+      });
+      s.tests[d.id] = out;
+    });
     s.v = SCHEMA;
     return s;
   }
@@ -637,6 +704,7 @@
      screen locking. X leaves a running timer running; OK saves the time. */
   function openTimer(o) {
     var st = (o.slot && o.slot.get()) || { t0: null, acc: 0 };
+    st = { t0: typeof st.t0 === 'number' ? st.t0 : null, acc: typeof st.acc === 'number' && st.acc > 0 ? st.acc : 0 };
     var iv = null, hit = false, lock = null, lim = o.down || o.cap || 0;
     function el() { return st.acc + (st.t0 ? (Date.now() - st.t0) / 1000 : 0); }
     function put() { if (o.slot) { o.slot.set(st.t0 || st.acc ? { t0: st.t0, acc: st.acc } : null); } }
@@ -1004,12 +1072,12 @@
     else {
       h += '<ul class="entries">' + list.map(function (e) {
         var conf = T.confirm === 'entry:' + e.id;
-        return '<li class="entry" data-sid="entry:' + e.id + '"><div class="entry-h">' + face(e.feeling, 22) + '<span>' + FEEL[e.feeling - 1] + '</span>' +
-          (e.energy ? '<span class="tag">Energy ' + e.energy + '</span>' : '') + '<span class="tag">' + ic('lock', 15) + 'Private</span>' +
+        return '<li class="entry" data-sid="entry:' + esc(e.id) + '"><div class="entry-h">' + face(e.feeling, 22) + '<span>' + FEEL[e.feeling - 1] + '</span>' +
+          (e.energy ? '<span class="tag">Energy ' + esc(e.energy) + '</span>' : '') + '<span class="tag">' + ic('lock', 15) + 'Private</span>' +
           '<span class="when">' + (e.date === t ? 'Today' : esc(fmtDay(e.date))) + ', ' + esc(e.time) + '</span></div>' +
           (e.text ? '<p>' + esc(e.text) + '</p>' : '') +
-          (conf ? '<div class="btn-row"><button class="btn slim danger" data-act="entry-del" data-id="' + e.id + '">Delete it</button><button class="btn slim quiet" data-act="entry-keep" data-id="' + e.id + '">Keep it</button></div>'
-            : '<button class="link-btn small" data-act="entry-ask" data-id="' + e.id + '">Delete</button>') + '</li>';
+          (conf ? '<div class="btn-row"><button class="btn slim danger" data-act="entry-del" data-id="' + esc(e.id) + '">Delete it</button><button class="btn slim quiet" data-act="entry-keep" data-id="' + esc(e.id) + '">Keep it</button></div>'
+            : '<button class="link-btn small" data-act="entry-ask" data-id="' + esc(e.id) + '">Delete</button>') + '</li>';
       }).join('') + '</ul>';
     }
     return h;
@@ -1124,7 +1192,7 @@
       if (b.mode === 'timed') {
         row = '<button class="val" data-act="secs" data-ex="' + b.id + '" data-i="' + i + '">' + ic('timer', 20) + '<span class="vh">' + lab + '</span>' + clock(s.s) + '<span class="vh">. Open the timer</span></button>';
       } else {
-        row = '<button class="val" data-act="reps" data-ex="' + b.id + '" data-i="' + i + '"><span class="vh">' + lab + '</span>' + s.r + ' <small>' + b.unit + '</small><span class="vh">. Change</span></button>';
+        row = '<button class="val" data-act="reps" data-ex="' + b.id + '" data-i="' + i + '"><span class="vh">' + lab + '</span>' + esc(s.r) + ' <small>' + esc(b.unit) + '</small><span class="vh">. Change</span></button>';
         if (b.mode === 'db') {
           row += '<button class="val' + (s.kg == null ? ' empty' : '') + '" data-act="kg" data-ex="' + b.id + '" data-i="' + i + '"><span class="vh">' + lab + '</span>' + (s.kg == null ? '<span class="vh">weight not set, </span>kg' : num(s.kg) + ' <small>kg</small>') + '<span class="vh">. Change</span></button>';
         }
@@ -1132,7 +1200,7 @@
       return '<li class="set' + (b.mode === 'db' ? '' : ' one') + (s.done ? ' done' : '') + '"><span class="set-n" aria-hidden="true">' + (i + 1) + '</span>' + row +
         '<button class="tick" data-act="tick" data-ex="' + b.id + '" data-i="' + i + '" aria-pressed="' + !!s.done + '" aria-label="' + lab + 'done">' + ic('tick', 26) + '</button></li>';
     }).join('') + '</ol>';
-    h += '<div class="btn-row"><button class="chip-btn" data-act="effort" data-ex="' + b.id + '">Effort ' + (e.effort != null ? '<b>' + e.effort + '</b>' : '<span class="muted">1 to 10</span>') + '</button>';
+    h += '<div class="btn-row"><button class="chip-btn" data-act="effort" data-ex="' + b.id + '">Effort ' + (e.effort != null ? '<b>' + esc(e.effort) + '</b>' : '<span class="muted">1 to 10</span>') + '</button>';
     if (b.id !== 'bag-rounds') {
       h += '<button class="chip-btn" data-act="addset" data-ex="' + b.id + '">' + ic('plus', 18) + 'Add a set</button>';
       if (e.sets.length > 1) { h += '<button class="chip-btn" data-act="rmset" data-ex="' + b.id + '">Remove a set</button>'; }
@@ -1143,7 +1211,7 @@
   function pushCard(L, iso) {
     var p = L.push, h = '<div class="card" data-sid="s:push"><div class="card-pad">';
     if (L.kind === 'race') { h += '<p><strong>26.2 miles.</strong> Sharing the push with Steve.</p>'; }
-    else { h += '<p><strong>' + (L.mins ? L.mins + ' min. ' : '') + '</strong>' + esc(P.text.long) + '</p>'; }
+    else { h += '<p><strong>' + (L.mins ? esc(L.mins) + ' min. ' : '') + '</strong>' + esc(P.text.long) + '</p>'; }
     if (L.longNote) { h += '<p>' + esc(L.longNote) + '</p>'; }
     if (L.kind === 'long' && L.week >= P.text.fuelFromWeek) { h += '<p>' + esc(P.text.fuel) + '</p>'; }
     var running = L.timers && L.timers.push && L.timers.push.t0;
@@ -1172,7 +1240,7 @@
     own.forEach(function (w) { if (all.indexOf(w) < 0) { all.push(w); } });
     all.sort(function (a, b) { return a - b; });
     return '<div class="chips" role="group" aria-label="Dumbbells you own, in kilos">' + all.map(function (w) {
-      return '<button class="chip" data-act="db" data-w="' + w + '" aria-pressed="' + (own.indexOf(w) >= 0) + '">' + num(w) + ' kg</button>';
+      return '<button class="chip" data-act="db" data-w="' + esc(w) + '" aria-pressed="' + (own.indexOf(w) >= 0) + '">' + num(w) + ' kg</button>';
     }).join('') + '<button class="chip" data-act="db-add">' + ic('plus', 18) + 'Other</button></div>';
   }
   function viewTest(id) {
@@ -1188,7 +1256,7 @@
       var sub = f.sub || '';
       if (f.timed && t.timers && t.timers[f.id] && t.timers[f.id].t0) { sub = 'Timer running'; }
       var out = '<div class="row pair">' + rowBtn('tf', f.label, sub, shown, f.timed ? '' : (f.unit || ''), ' data-f="' + f.id + '"') +
-        '<button class="chip-btn col" data-act="tb" data-f="' + f.id + '"><span>Breath<span class="vh"> after ' + esc(f.label.toLowerCase()) + '</span></span>' + (t.breath[f.id] != null ? '<b>' + t.breath[f.id] + '</b>' : '<span class="muted">0 to 10</span>') + '</button></div>';
+        '<button class="chip-btn col" data-act="tb" data-f="' + f.id + '"><span>Breath<span class="vh"> after ' + esc(f.label.toLowerCase()) + '</span></span>' + (t.breath[f.id] != null ? '<b>' + esc(t.breath[f.id]) + '</b>' : '<span class="muted">0 to 10</span>') + '</button></div>';
       if (f.style) {
         out += '<div class="seg" role="group" aria-label="Press-up style" style="align-self:start;justify-self:start"><button data-act="t-style" data-v="full" aria-pressed="' + (t.style === 'full') + '">Full</button><button data-act="t-style" data-v="bench" aria-pressed="' + (t.style === 'bench') + '">Hands on bench</button></div>';
       }
@@ -1250,7 +1318,19 @@
     return { name: 'today' };
   }
   function render(animate) {
-    var m = $('#main'), h, title = '26.2 Rounds';
+    var m = $('#main');
+    try { renderInner(m, animate); }
+    catch (err) {
+      /* Something in the saved data stopped the screen. Always leave a way out. */
+      document.title = '26.2 Rounds';
+      m.innerHTML = '<div class="cards"><div class="card"><div class="card-pad"><h2 tabindex="-1">This screen would not open</h2><p>Something in the saved data is stopping it. Nothing has been deleted.</p>' +
+        (route.name !== 'today' ? '<a class="btn" href="#/">Back to today</a>' : '') +
+        (T.confirm === 'clear' ? '<div class="note warn" role="status"><div class="grow">Clear every session, test and diary entry on this device? This cannot be undone.<div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="clear-yes">Clear it all</button><button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
+          : '<button class="btn ghost" data-act="clear-ask">Clear all data</button>') + '</div></div></div>';
+    }
+  }
+  function renderInner(m, animate) {
+    var h, title = '26.2 Rounds';
     if (route.name === 'session') { h = viewSession(route.iso); title = specFor(logFor(route.iso).kind).title + ' · 26.2 Rounds'; }
     else if (route.name === 'test') { h = viewTest(route.id); title = testDef(route.id).name + ' · 26.2 Rounds'; }
     else if (route.name === 'settings') { h = viewSettings(); title = 'Settings · 26.2 Rounds'; }
@@ -1478,6 +1558,7 @@
     'clear-no': function () { T.confirm = null; refresh(); },
     'clear-yes': function () {
       state = fresh(); T.drafts = {}; T.testDrafts = {}; T.confirm = null; save();
+      try { localStorage.removeItem(KEY + '.damaged'); } catch (e) { /* nothing more to do */ }
       T.msg = { r: 'settings', text: 'All data cleared.' };
       refresh();
     }

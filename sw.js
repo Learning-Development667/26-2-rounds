@@ -1,6 +1,6 @@
 /* 26.2 Rounds service worker. Network first, cache as a fallback.
    Bump CACHE on every release. Never cache-first. */
-const CACHE = 'rounds262-v0.1.1';
+const CACHE = 'rounds262-v0.1.2';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
