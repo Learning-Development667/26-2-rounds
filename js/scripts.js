@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.2.1';
+  var VERSION = '0.2.2';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 3;
@@ -735,6 +735,8 @@
     document.documentElement.style.scrollPaddingBottom = f ? (f.offsetHeight + 12) + 'px' : '';
   }
   function flash(r, text, kind, icon) { T.msg = { r: r, text: text, kind: kind || '', icon: icon || '' }; say(text); }
+  /* Writing the same text again still costs a redraw, so only write a change */
+  function setText(el, text) { if (el && el.textContent !== text) { el.textContent = text; } }
   function buzz(pattern) { if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch (e) { /* not allowed, fine */ } } }
 
   /* Keeps the screen awake while a timer runs, where the phone allows it.
@@ -760,13 +762,24 @@
   }
 
   /* Sounds are made with the Web Audio API. No audio files. */
-  var AC = null;
+  var AC = null, acHeld = false, acNap = null;
+  /* The sound engine uses power for as long as it runs. It is held awake while the round
+     clock runs and put to rest a few seconds after, once the last bell has rung out. */
+  function audioHold(on) {
+    acHeld = !!on; clearTimeout(acNap); acNap = null;
+    if (!acHeld && AC) {
+      acNap = setTimeout(function () {
+        if (AC && !acHeld) { try { AC.suspend().catch(function () { /* fine */ }); } catch (e) { /* fine */ } }
+      }, 4000);
+    }
+  }
   function audio() {
     if (!state.settings.sound) { return null; }
     var C = window.AudioContext || window.webkitAudioContext;
     if (!C) { return null; }
     if (!AC) { try { AC = new C(); } catch (e) { return null; } }
-    if (AC.state === 'suspended') { try { AC.resume().catch(function () { /* fine */ }); } catch (e2) { /* fine */ } }
+    try { AC.resume().catch(function () { /* fine */ }); } catch (e2) { /* fine */ }
+    if (!acHeld) { audioHold(false); }
     return AC;
   }
   function tone(ac, at, freq, vol, len, type) {
@@ -1070,15 +1083,15 @@
         e = lim;
         if (st.t0) { st.acc = lim; st.t0 = null; put(); tick(false); say(o.down ? 'Time is up.' : 'Time. ' + clock(lim) + '.'); }
       }
-      d.textContent = clock(o.down ? Math.ceil(o.down - e) : Math.floor(e));
-      go.textContent = st.t0 ? 'Stop' : (lim && e >= lim ? 'Finished' : (e > 0 ? 'Carry on' : 'Start'));
+      setText(d, clock(o.down ? Math.ceil(o.down - e) : Math.floor(e)));
+      setText(go, st.t0 ? 'Stop' : (lim && e >= lim ? 'Finished' : (e > 0 ? 'Carry on' : 'Start')));
       go.classList.toggle('running', !!st.t0);
-      if (o.down) { sub.textContent = e >= lim ? 'Time is up.' : dur(o.down) + ' timer'; }
+      if (o.down) { setText(sub, e >= lim ? 'Time is up.' : dur(o.down) + ' timer'); }
       else if (o.target) {
         var reached = e >= o.target;
-        sub.textContent = reached ? 'Target reached: ' + clock(o.target) : 'Target ' + clock(o.target) + (o.cap ? '' : '');
+        setText(sub, reached ? 'Target reached: ' + clock(o.target) : 'Target ' + clock(o.target));
         if (reached && !hit && st.t0) { hit = true; say('Target reached.'); }
-      } else if (o.cap) { sub.textContent = 'Stops at ' + clock(o.cap); }
+      } else if (o.cap) { setText(sub, 'Stops at ' + clock(o.cap)); }
     }
     openTool({
       title: o.title,
@@ -1246,7 +1259,7 @@
       commit(iso);
     }
     function info(nn) { var r = b.rounds && b.rounds[nn - 1]; return r || { theme: 'Shadow boxing', what: 'Keep moving. Breathe out on every punch.' }; }
-    function tick(on) { clearInterval(iv); iv = on ? setInterval(step, 200) : null; wk.set(on); }
+    function tick(on) { clearInterval(iv); iv = on ? setInterval(step, 200) : null; wk.set(on); audioHold(on); }
     function pulse() {
       var box = $('#rnd');
       if (!box) { return; }
@@ -1283,7 +1296,7 @@
       var s = seg(), left, cue = $('#rnd-cue'), text, warn = false;
       if (!s || st.end || !cue) { return; }
       left = Math.max(0, s.secs - el());
-      $('#rnd-time').textContent = clock(Math.ceil(left));
+      setText($('#rnd-time'), clock(Math.ceil(left)));
       if (!st.t0 && !pristine()) { text = ic('pause', 20) + 'Paused'; }
       else if (s.k !== 'ready' && s.secs > RT.warn + 5 && left <= RT.warn) { warn = true; text = ic('bell', 20) + (s.k === 'work' ? RT.warn + ' seconds left' : 'Round ' + (s.n + 1) + ' in ' + RT.warn + ' seconds'); }
       /* The bell is over in a moment, so the change stays written up for the first few seconds */
@@ -1368,7 +1381,7 @@
       onClose: function () {
         document.removeEventListener('visibilitychange', hidden);
         if (st.t0) { st.acc = el(); st.t0 = null; put(); }
-        clearInterval(iv); wk.stop();
+        clearInterval(iv); wk.stop(); audioHold(false);
       },
       pause: function () { return pause('Paused.'); },
       go: function () {

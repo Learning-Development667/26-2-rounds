@@ -2,7 +2,7 @@
    The cached copy is only used when the network actually fails.
    Nothing is cached ahead of time. Never cache-first.
    Bump VERSION on every release. */
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 const CACHE = 'rounds262-v' + VERSION;
 
 self.addEventListener('install', () => {
@@ -26,7 +26,9 @@ self.addEventListener('fetch', (event) => {
       .then((response) => {
         if (response && response.ok) {
           const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+          /* One copy of the page, whatever is on the end of the address. Scripts keep their version. */
+          const key = request.mode === 'navigate' ? request.url.split(/[?#]/)[0] : request;
+          caches.open(CACHE).then((cache) => cache.put(key, copy)).catch(() => {});
         }
         return response;
       })
