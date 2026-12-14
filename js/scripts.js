@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.4.3';
+  var VERSION = '0.4.4';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 4;
@@ -2395,11 +2395,12 @@
   function fsGet(path, tok) {
     return http(fsUrl('/' + path), { token: tok }).then(docOut, function (e) { if (e.status === 404) { return null; } throw e; });
   }
+  /* after: the "at" value of the last one already fetched, exactly as Firebase gave it, to carry on from there */
   function fsQuery(coll, limit, tok, parent, after) {
     var q = { structuredQuery: { from: [{ collectionId: coll }], orderBy: [{ field: { fieldPath: 'at' }, direction: 'DESCENDING' }], limit: limit } };
     if (after) { q.structuredQuery.startAt = { values: [after], before: false }; }
     return http(fsUrl((parent ? '/' + parent : '') + ':runQuery'), { method: 'POST', json: q, token: tok }).then(function (rows) {
-      return (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.document; }).map(function (r) { var o = docOut(r.document); o._cur = (r.document.fields || {}).at || null; return o; });
+      return (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.document; }).map(function (r) { var o = docOut(r.document); o._at = (r.document.fields || {}).at || null; return o; });
     });
   }
   /* The rules give out 50 at a time at most, so a longer list is fetched in steps, each one starting after the last */
@@ -2407,9 +2408,9 @@
     var got = [];
     function step() {
       var ask = Math.min(50, n - got.length);
-      return fsQuery(coll, ask, tok, parent, got.length ? got[got.length - 1]._cur : null).then(function (rows) {
+      return fsQuery(coll, ask, tok, parent, got.length ? got[got.length - 1]._at : null).then(function (rows) {
         got = got.concat(rows);
-        return rows.length < ask || got.length >= n || !got[got.length - 1]._cur ? got : step();
+        return rows.length < ask || got.length >= n || !got[got.length - 1]._at ? got : step();
       });
     }
     return step();
@@ -2469,12 +2470,13 @@
     return tokenWait;
   }
   function signOut() {
-    auth = null; keepAuth();
+    auth = null; keepAuth(); thumbs = {};
     syncGen++;
     meta.base = null; putMeta();
     clearTimeout(syncTimer);
     SY.st = 'idle'; SY.err = '';
     S.hidden = [];
+    pubAt = 0;
   }
   function sendLink(email) {
     return http(idUrl('sendOobCode'), { method: 'POST', json: { requestType: 'EMAIL_SIGNIN', email: email, continueUrl: location.origin + location.pathname, canHandleCodeInApp: true } })
@@ -2538,7 +2540,7 @@
   }
 
   /* ----- Photos. Kept in the browser's own database, not in the main save, because they are big. ----- */
-  var idbP = null, memPh = {};
+  var idbP = null, memPh = {}, thumbs = {};
   function idb() {
     if (idbP) { return idbP; }
     idbP = new Promise(function (res, rej) {
@@ -2567,7 +2569,7 @@
     return photoOp('readonly', function (st) { return st.get(id); }).then(function (p) { return okPhoto(p) ? { data: p.data, w: +p.w || 0, h: +p.h || 0 } : null; }, function () { return null; });
   }
   function photoPut(id, p) { memPh[id] = p; return photoOp('readwrite', function (st) { return st.put({ data: p.data, w: p.w, h: p.h }, id); }).then(function () { delete memPh[id]; }); }
-  function photoDel(id) { delete memPh[id]; return photoOp('readwrite', function (st) { return st.delete(id); }).catch(nothing); }
+  function photoDel(id) { delete memPh[id]; delete thumbs[id]; return photoOp('readwrite', function (st) { return st.delete(id); }).catch(nothing); }
   /* From this device if it is here, or from Mark's private space if it was added on another device */
   var noPhoto = {};
   function photoData(id, tok) {
@@ -2620,21 +2622,26 @@
     if (meta.gone.indexOf(id) < 0) { meta.gone.push(id); }
     putMeta();
   }
-  /* Put saved photos into the places left for them on the screen */
+  /* Put saved photos into the places left for them on the screen. One that has been read is kept in
+     memory (a couple of dozen at most), so drawing a region again does not leave a gap where it was. */
   function fillPhotos(root) {
     $$('[data-lp]', root || document).forEach(function (box) {
       var id = box.dataset.lp;
       if (box.dataset.got) { return; }
       box.dataset.got = '1';
-      (isOwner() ? getToken().catch(function () { return null; }) : Promise.resolve(null)).then(function (tok) { return photoData(id, tok); }).then(function (p) {
+      function put(p) {
         if (!box.isConnected) { return; }
         if (!p) { box.textContent = 'The photo is not on this device.'; return; }
+        if (!thumbs[id] && Object.keys(thumbs).length >= 24) { thumbs = {}; }
+        thumbs[id] = p;
         var im = document.createElement('img');
         im.alt = box.dataset.alt || 'Photo with this entry';
         im.src = p.data;
         if (p.w && p.h) { im.width = p.w; im.height = p.h; }
         box.textContent = ''; box.appendChild(im);
-      });
+      }
+      if (thumbs[id]) { put(thumbs[id]); return; }
+      (isOwner() ? getToken().catch(function () { return null; }) : Promise.resolve(null)).then(function (tok) { return photoData(id, tok); }).then(put);
     });
   }
 
@@ -2817,11 +2824,15 @@
     if (!tool && !typing()) { refresh(); }
   }
   function pull(tok, tries, gen) {
-    return fsGet('private/state', tok).then(function (remote) {
+    /* Ask for the revision number alone. The whole log comes down only when another device has changed it. */
+    return fsGet('private/state?mask.fieldPaths=rev', tok).then(function (head) {
+      stillOn(gen);
+      return head && head.rev !== meta.base ? fsGet('private/state', tok) : head;
+    }).then(function (remote) {
       stillOn(gen);
       if (tool || typing()) { var w = new Error('later'); w.later = true; throw w; }
       var R = null, needPush = false, how;
-      if (remote) {
+      if (remote && remote.rev !== meta.base) {
         if (typeof remote.json !== 'string') { throw new Error('remote copy unreadable'); }
         var rj = JSON.parse(remote.json);
         /* Saved by a newer version of the app than this one. Merging would throw away what this version does not know about. */
@@ -2832,10 +2843,12 @@
         how = meta.base == null ? 'join' : meta.dirty ? 'merge' : 'adopt';
         var next = mergeStates(state, R, how);
         needPush = how !== 'adopt' && !sameParts(next, R);
+        /* Another device has been busy, so check what is public afresh */
+        pubAt = 0;
         if (!sameParts(next, state)) { applyState(next); }
         /* Whatever was waiting here has now been folded in, or lost to a newer change */
         meta.dirty = needPush;
-      } else if (!R) { needPush = true; }
+      } else if (!remote) { needPush = true; }
       return uploadPhotos(tok, gen).then(function () { stillOn(gen); return publish(tok, gen); }).then(function () {
         stillOn(gen);
         if (!needPush && !meta.dirty) { meta.base = remote ? remote.rev : null; putMeta(); return null; }
@@ -2919,9 +2932,16 @@
     });
   }
   /* Ask Firebase what is public rather than trust this device's notes, so anything public that
-     should not be comes down, whichever device put it up and whatever went wrong at the time. */
+     should not be comes down, whichever device put it up and whatever went wrong at the time.
+     That is one read for every public item, so it is asked at the first sync after the app opens,
+     after another device has synced, after anything has gone wrong, and at least every six hours.
+     In between, nothing but this device has touched the supporter page, and its notes are right. */
+  var pubAt = 0;
   function publish(tok, gen) {
-    return pubIds(tok).then(function (ids) { stillOn(gen); return publishTo(tok, gen, ids); });
+    var sure = Date.now() - pubAt < 21600000;
+    return (sure ? Promise.resolve(Object.keys(state.pub).filter(isUpId)) : pubIds(tok)).then(function (ids) { stillOn(gen); return publishTo(tok, gen, ids); }).then(function () {
+      if (!sure) { pubAt = Date.now(); }
+    }, function (e) { pubAt = 0; throw e; });
   }
   function publishTo(tok, gen, ids) {
     var want = pubItems(), have = {}, next = {}, changed = false, job = Promise.resolve(), w = wipes, fresh1 = [];
@@ -2936,12 +2956,17 @@
       job = job.then(function () { stillOn(gen); return fsCommit([wDel('public_updates/' + id + '/photo/main'), wDel('cheers/' + id), wDel('public_updates/' + id)], tok); }).then(function () { delete next[id]; changed = true; });
     });
     Object.keys(want).forEach(function (id) {
-      var it = want[id];
+      var it = want[id], sig = h32(JSON.stringify(it));
+      /* Already up just as it is now. Its photo is only read back when there is something to send. */
+      if (have[id] === sig) { return; }
       job = job.then(function () { stillOn(gen); return it.pid ? photoData(it.pid, tok) : null; }).then(function (ph) {
         stillOn(gen);
         var doc = { kind: it.kind, text: it.text, date: it.date, time: it.time, feeling: it.feeling, energy: it.energy, photo: !!ph, alt: ph ? it.alt : '', pw: ph ? ph.w : 0, ph: ph ? ph.h : 0, at: +id.slice(1) || 0 };
-        var hash = h32(JSON.stringify(doc) + '|' + (ph ? it.pid : ''));
+        /* A photo that could not be found is looked for again at each sync, without sending the rest again */
+        var hash = it.pid && !ph ? sig + '?' : sig;
         if (have[id] === hash) { return null; }
+        /* Put up by version 0.4.2 or earlier, which noted it another way. Nothing to send: only the note changes. */
+        if (have[id] === h32(JSON.stringify(doc) + '|' + (ph ? it.pid : ''))) { next[id] = hash; changed = true; return null; }
         return fsCommit([wSet('public_updates/' + id, doc), ph ? wSet('public_updates/' + id + '/photo/main', { data: ph.data }) : wDel('public_updates/' + id + '/photo/main')], tok).then(function () { next[id] = hash; changed = true; if (!own(have, id)) { fresh1.push(id); } });
       });
     });
@@ -2964,7 +2989,7 @@
   if (!sup || typeof sup !== 'object') { sup = {}; }
   sup = { cheered: sup.cheered && typeof sup.cheered === 'object' && !Array.isArray(sup.cheered) ? sup.cheered : {}, sent: Array.isArray(sup.sent) ? sup.sent.filter(function (t) { return typeof t === 'number'; }).slice(-10) : [], name: typeof sup.name === 'string' ? sup.name.slice(0, 40) : '' };
   function putSup() { lsSet(SUPKEY, sup); }
-  var S = { st: 'idle', err: '', busy: false, sum: null, ups: [], cheers: {}, cms: [], hidden: [], hidOpen: false, paused: false, at: 0, nUp: 5, nCm: 15, moreUp: false, moreCm: false, photos: {}, live: null, liveAt: 0 };
+  var S = { st: 'idle', err: '', busy: false, sum: null, ups: [], cheers: {}, cms: [], hidden: [], hidOpen: false, paused: false, at: 0, nUp: 5, nCm: 15, moreUp: false, moreCm: false, curUp: null, curCm: null, photos: {}, live: null, liveAt: 0 };
   var INTRO = 'Mark Brown is training for the ' + P.raceName + ' on ' + fmtFull(P.race) + '. He will do it in a day wheelchair, sharing the push with his friend Steve, to raise money for Pancreatic Cancer UK.';
   function supLink() { return location.origin + location.pathname + '#/supporters'; }
   function money(n) { try { return '£' + Number(n).toLocaleString('en-GB', { maximumFractionDigits: 2 }); } catch (e) { return '£' + num(n); } }
@@ -2986,7 +3011,7 @@
   function isUpId(id) { return typeof id === 'string' && /^[du]\d{6,20}$/.test(id); }
   function cleanUp(d) {
     if (!d || !isUpId(d._id)) { return null; }
-    return { id: d._id, kind: d.kind === 'diary' ? 'diary' : 'update', text: typeof d.text === 'string' ? d.text.slice(0, 2000) : '', date: isIso(d.date) ? d.date : '', time: /^\d\d:\d\d$/.test(d.time) ? d.time : '',
+    return { id: d._id, at: +d.at || 0, kind: d.kind === 'diary' ? 'diary' : 'update', text: typeof d.text === 'string' ? d.text.slice(0, 2000) : '', date: isIso(d.date) ? d.date : '', time: /^\d\d:\d\d$/.test(d.time) ? d.time : '',
       feeling: d.feeling >= 1 && d.feeling <= 5 ? Math.round(d.feeling) : 0, energy: d.energy >= 1 && d.energy <= 5 ? Math.round(d.energy) : 0, photo: d.photo === true, alt: typeof d.alt === 'string' ? d.alt.slice(0, 160) : '',
       pw: d.pw > 0 && d.pw < 5000 ? Math.round(d.pw) : 0, ph: d.ph > 0 && d.ph < 5000 ? Math.round(d.ph) : 0 };
   }
@@ -2996,22 +3021,20 @@
   }
   function loadPublic(force) {
     if (cfgState !== 'ok' || S.busy) { return; }
-    if (!force && S.st === 'ok' && Date.now() - S.at < 60000) { return; }
-    var first = S.st !== 'ok';
+    /* Mark sees a new comment within a minute. A supporter's page looks again after five. */
+    if (!force && S.st === 'ok' && Date.now() - S.at < (isOwner() ? 60000 : 300000)) { return; }
+    var first = S.st !== 'ok', all = Date.now() - S.at > 1800000;
     if (first) { S.st = 'loading'; }
     S.busy = true;
-    Promise.all([fsGet('public_progress/summary'), fsQueryAll('public_updates', S.nUp + 1), fsQueryAll('comments', S.nCm + 1), isOwner() ? fsGet('public_progress/paused') : null]).then(function (r) {
+    Promise.all([fsGet('public_progress/summary'), fsQuery('public_updates', S.nUp + 1), fsQuery('comments', S.nCm + 1), isOwner() ? fsGet('public_progress/paused') : null]).then(function (r) {
       var sum = null;
       S.paused = !!r[3];
       try { sum = r[0] && typeof r[0].json === 'string' ? cleanSum(JSON.parse(r[0].json)) : null; } catch (e) { sum = null; }
       S.sum = sum;
-      S.moreUp = r[1].length > S.nUp; S.ups = r[1].slice(0, S.nUp).map(cleanUp).filter(Boolean);
-      S.moreCm = r[2].length > S.nCm; S.cms = r[2].slice(0, S.nCm).map(cleanCm).filter(Boolean);
-      return S.ups.length ? fsBatch(S.ups.map(function (u) { return 'cheers/' + u.id; })).catch(function () { return []; }) : [];
-    }).then(function (ch) {
-      S.cheers = {};
-      ch.forEach(function (c) { if (isUpId(c._id) && c.n > 0) { S.cheers[c._id] = Math.round(c.n); } });
+      newest('Up', r[1], S.nUp, cleanUp, all);
+      newest('Cm', r[2], S.nCm, cleanCm, all);
       S.st = 'ok'; S.err = ''; S.at = Date.now();
+      loadCheers(S.ups.slice(0, S.nUp));
     }, function (e) {
       if (first) { S.st = 'err'; }
       S.err = e && e.net ? 'net' : e && e.status === 403 ? 'closed' : e && e.status === 429 ? 'busy' : 'other';
@@ -3021,6 +3044,65 @@
       loadLive();
       if (isOwner()) { loadHidden(); }
     });
+  }
+  /* Only the newest are read again. Earlier ones opened with Show more stay as they are, unless the
+     page has not been looked at for half an hour (all), when it starts again from the newest. */
+  function newest(k, rows, n, clean, all) {
+    var list = k === 'Up' ? 'ups' : 'cms', head = rows.slice(0, n), got = head.map(clean).filter(Boolean), ids = {}, cut = got.length ? got[got.length - 1].at : 0;
+    got.forEach(function (x) { ids[x.id] = 1; });
+    var tail = all || rows.length <= n ? [] : S[list].filter(function (x) { return x.at <= cut && !ids[x.id]; });
+    if (!tail.length) { S['more' + k] = rows.length > n; S['cur' + k] = head.length ? head[head.length - 1]._at : null; }
+    S[list] = got.concat(tail);
+  }
+  /* Cheer counts are fetched after the page is drawn, so they never hold it up, and are put in where they go */
+  function loadCheers(ups) {
+    if (!ups.length) { return; }
+    fsBatch(ups.map(function (u) { return 'cheers/' + u.id; })).then(function (ch) {
+      var now = {}, diff = false;
+      ch.forEach(function (c) { if (isUpId(c._id) && c.n > 0) { now[c._id] = Math.round(c.n); } });
+      ups.forEach(function (u) {
+        var n = now[u.id] || 0;
+        if ((S.cheers[u.id] || 0) === n) { return; }
+        diff = true;
+        if (n) { S.cheers[u.id] = n; } else { delete S.cheers[u.id]; }
+        paintCheer(u.id);
+      });
+      if (diff && route.name === 'today' && !tool) { paintRegion('supporters'); }
+    }, nothing);
+  }
+  /* Show more: fetch only the next few, carrying on from the last one already here. k is Up or Cm. */
+  function loadMore(k) {
+    var up = k === 'Up', step = up ? 10 : 15, list = up ? 'ups' : 'cms';
+    if (S.busy || cfgState !== 'ok' || !S['cur' + k]) { return; }
+    S.busy = true;
+    T.more = { k: up ? 'feed' : 'cms', n: S[list].length, err: false };
+    say(up ? 'Loading earlier updates.' : 'Loading more comments.');
+    fsQuery(up ? 'public_updates' : 'comments', step + 1, null, null, S['cur' + k]).then(function (rows) {
+      var page = rows.slice(0, step), ids = {};
+      S[list].forEach(function (x) { ids[x.id] = 1; });
+      var add = page.map(up ? cleanUp : cleanCm).filter(function (x) { return x && !ids[x.id]; });
+      S['more' + k] = rows.length > step;
+      if (page.length) { S['cur' + k] = page[page.length - 1]._at; }
+      S[list] = S[list].concat(add);
+      if (up) { loadCheers(add); }
+    }, function () { T.more.err = true; }).then(function () {
+      S.busy = false;
+      if (!T.more.err && !tool) { if (route.name === 'supporters') { paintSup(T.more.k); } else if (route.name === 'today') { paintRegion('supporters'); setText($('#sl-supporters'), supSlice()); } }
+      moreDone();
+    });
+  }
+  /* After Show more: put the focus on the first new item and say how many came */
+  function moreDone() {
+    var mo = T.more, feed = mo && mo.k === 'feed';
+    T.more = null;
+    if (!mo || tool || (route.name !== 'supporters' && route.name !== 'today')) { return; }
+    if (mo.err) { say('Could not load ' + (feed ? 'earlier updates' : 'more comments') + '. Try again in a moment.'); return; }
+    var its = $$(route.name === 'today' ? '#own-cms > .entry' : (feed ? '#sp-feed' : '#sp-cms') + ' .entry'), first = its[mo.n], got = first ? its.length - mo.n : 0, at = document.activeElement;
+    /* Nothing more came, so the button has gone: the focus goes to the last one there is */
+    if (!first) { first = its[its.length - 1]; }
+    /* Not if the person has already moved on to something else, such as typing a comment */
+    if (first && (!at || at === document.body || /^sup-more/.test(at.dataset.act || ''))) { first.tabIndex = -1; first.focus(); }
+    say(got ? got + (feed ? (got === 1 ? ' earlier update' : ' earlier updates') : (got === 1 ? ' more comment' : ' more comments')) + ' loaded.' : feed ? 'No earlier updates.' : 'No more comments.');
   }
   function loadHidden() {
     getToken().then(function (tok) { return fsQueryAll('hidden', 500, tok, 'private/state'); }).then(function (rows) {
@@ -3180,16 +3262,6 @@
       if (key) { focusKey(key, host); }
     });
     watchLasers(); watchPhotos();
-    /* After Show more: put the focus on the first new item and say how many came */
-    if (T.more && !S.busy) {
-      var its = $$(m[T.more.k][0] + ' .entry'), first = its[T.more.n], got = its.length - T.more.n, at = document.activeElement;
-      if (first) {
-        /* Not if the person has already moved on to something else, such as typing a comment */
-        if (!at || at === document.body || /^sup-more/.test(at.dataset.act || '')) { first.tabIndex = -1; first.focus(); }
-        say(got + (T.more.k === 'feed' ? (got === 1 ? ' earlier update' : ' earlier updates') : (got === 1 ? ' more comment' : ' more comments')) + ' loaded.');
-      }
-      T.more = null;
-    }
   }
   var phIO = null;
   function watchPhotos() {
@@ -3340,7 +3412,7 @@
     if (S.st !== 'ok') { h += '<p class="muted">' + (S.st === 'err' ? 'Comments could not be loaded just now. They will show when you are back online.' : 'Loading comments...') + '</p>'; }
     else if (!S.cms.length) { h += '<p class="muted">Comments from supporters will appear here.</p>'; }
     else {
-      h += '<ul class="entries">' + S.cms.map(function (c) { return ownCm(c, false); }).join('') + '</ul>' +
+      h += '<ul class="entries" id="own-cms">' + S.cms.map(function (c) { return ownCm(c, false); }).join('') + '</ul>' +
         (S.moreCm ? '<button class="btn ghost" data-act="sup-more-cm">Show more comments</button>' : '');
     }
     if (S.hidden.length) {
@@ -3488,6 +3560,7 @@
     state.diary.concat(state.updates).forEach(function (e) { if (e.photo) { photoDel(e.photo); } });
     if (state.ui.draft.photo) { photoDel(state.ui.draft.photo); }
     syncGen++; wipes++;
+    thumbs = {}; pubAt = 0;
     state = fresh();
     lastParts = explode(state);
     T.drafts = {}; T.testDrafts = {}; T.confirm = null;
@@ -3905,8 +3978,8 @@
     },
     'cfg-retry': function () { location.reload(); },
     'sup-retry': function () { S.st = 'idle'; paintSup(); loadPublic(true); var h = $('#main h2'); if (h) { h.focus(); } },
-    'sup-more-up': function () { T.more = route.name === 'supporters' ? { k: 'feed', n: S.ups.length } : null; S.nUp += 10; loadPublic(true); say('Loading earlier updates.'); },
-    'sup-more-cm': function () { T.more = route.name === 'supporters' ? { k: 'cms', n: S.cms.length } : null; S.nCm += 15; loadPublic(true); say('Loading more comments.'); },
+    'sup-more-up': function () { loadMore('Up'); },
+    'sup-more-cm': function () { loadMore('Cm'); },
     'ph-remove': function () { if (T.pick) { T.pick.data = ''; T.pick.alt = ''; T.pick.changed = true; toolHint('Photo removed.'); paintPhotoBox('.filebtn input'); } },
     'clear-dev': function () {
       signOut(); wipeLocal();
@@ -4266,22 +4339,34 @@
   navigate();
   /* config.js is Mark's own file. If it is not there, nothing below ever runs and the app stays on this device. */
   loadConfig(function () {
+    var was = route.name, moved = false;
     if (cfgState === 'ok') {
       var q = location.search, code = /[?&]mode=signIn(&|$)/.test(q) ? codeFrom(q) : '';
       if (code) {
         /* Arrived from the sign-in email. Take the code out of the address bar straight away. */
         history.replaceState(null, '', location.pathname + '#/settings');
+        moved = true;
         var sent = lsGet(SIGNKEY);
         if (!auth && sent && typeof sent.email === 'string') { tryLink(sent.email, code); }
         else if (!auth) { linkCode = code; }
       }
     }
-    if (tool) { return; }
-    firstLoad = true;
-    navigate();
-    /* Arrived from the email on another device: go straight to the one thing left to do */
-    if (linkCode) { var fin = $('[data-act="si-finish"]'); if (fin) { fin.focus(); } }
     if (isOwner()) { syncSoon(600); }
+    if (tool) { return; }
+    /* The screen is already drawn. Only a device with nothing on it, or one that has just come from the
+       sign-in email, changes screen now. Anywhere else only the parts that depend on config.js are drawn
+       again, so the place on the page, the focus and anything half typed stay exactly as they were. */
+    if (moved || was === 'wait' || (cfgState === 'ok' && !mine() && was !== 'supporters' && was !== 'settings')) {
+      firstLoad = true;
+      navigate();
+      /* Arrived from the email on another device: go straight to the one thing left to do */
+      if (linkCode) { var fin = $('[data-act="si-finish"]'); if (fin) { fin.focus(); } }
+    } else if (was === 'supporters') { if (cfgState === 'ok') { loadPublic(); } else { paintSup(); } }
+    else if (was === 'settings' && cfgState !== 'none') { refresh(); }
+    else if (was === 'today' && cfgState === 'ok') {
+      paintRegion('supporters'); setText($('#sl-supporters'), supSlice());
+      if (isOwner()) { paintRegion('feel'); loadPublic(); }
+    }
   });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(function () { /* offline support is a bonus */ });
