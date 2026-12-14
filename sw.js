@@ -2,7 +2,7 @@
    The cached copy is only used when the network actually fails.
    Nothing is cached ahead of time. Never cache-first.
    Bump VERSION on every release. */
-const VERSION = '0.6.2';
+const VERSION = '1.0.0';
 const CACHE = 'rounds262-v' + VERSION;
 
 self.addEventListener('install', () => {

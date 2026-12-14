@@ -10,6 +10,8 @@ Supporter page: https://learning-development667.github.io/26-2-rounds/#/supporte
 
 - Plain HTML, CSS and JavaScript, served by GitHub Pages from the `main` branch.
 - `js/scripts.js` holds all the app code. `content/plan.js` holds the training plan. Styles are in `index.html`.
+- Charts use Chart.js 4.6.3 from jsDelivr, pinned to one file with an integrity hash and loaded only when a chart is on screen. Every chart has a table, and the tables show on their own if the library cannot load.
+- Mark can download all his data from Settings, as one JSON file or as CSV tables.
 - Everything is saved on the device first. When `js/config.js` is present and Mark is signed in, his log also syncs to his own Firebase project.
 - Private data (chemo and away dates, weight, breathlessness, the safety log, unshared diary entries) is only ever stored on Mark's devices and in his private Firebase space. Firestore security rules in `firestore.rules` stop anyone else reading it.
 

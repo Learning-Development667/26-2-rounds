@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.6.2';
+  var VERSION = '1.0.0';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 6;
@@ -3788,13 +3788,14 @@
   function noChart(id) {
     var w = $('#cw-' + id), b = $('[data-act="ch-table"][data-c="' + id + '"]'), box = $('#tb-' + id);
     var had = !!b && b === document.activeElement;
-    if (w) { w.outerHTML = '<p class="muted small" id="cw-' + id + '">The chart could not load just now, so here are the numbers.</p>'; }
+    if (w) { w.outerHTML = '<p class="muted small" id="cw-' + id + '" tabindex="-1">The chart could not load just now, so here are the numbers.</p>'; }
     if (b) { b.remove(); }
     if (box) { box.hidden = false; }
-    if (had) { var tw = box && box.querySelector('.tbl-wrap, [tabindex]'); if (tw) { tw.focus(); } say('The chart could not load just now, so here are the numbers.'); }
+    if (had) { var tw = (box && box.querySelector('.tbl-wrap, [tabindex]')) || $('#cw-' + id); if (tw) { tw.focus(); } say('The chart could not load just now, so here are the numbers.'); }
   }
   var TB_NAME = { arms: 'arm sizes', tests: 'test results', long: 'long pushes', wt: 'weight', 'sp-long': 'long pushes', 'sp-arms': 'arm sizes' };
-  function togText(id, open) { return (open ? 'Hide the table' : 'Show as table') + (TB_NAME[id] ? '<span class="vh">: ' + TB_NAME[id] + '</span>' : ''); }
+  /* The supporter page shows its numbers as a list */
+  function togText(id, open) { var l = /^sp-/.test(id); return (open ? (l ? 'Hide the list' : 'Hide the table') : (l ? 'Show as a list' : 'Show as table')) + (TB_NAME[id] ? '<span class="vh">: ' + TB_NAME[id] + '</span>' : ''); }
   function chartBox(id, label, make, table) {
     CH[id] = make;
     var open = !!T.tables[id];
