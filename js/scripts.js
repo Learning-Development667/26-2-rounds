@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.6.1';
+  var VERSION = '0.6.2';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 6;
@@ -329,13 +329,13 @@
     size = size || 34;
     return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9.500"/><path d="M9 10v.600M15 10v.600"/>' + MOUTHS[n - 1] + '</svg>';
   }
-  var KIND_ICON = { strengthA: 'dumbbell', strengthB: 'dumbbell', bag: 'glove', yoga: 'leaf', chair: 'wheel', band: 'band', long: 'route', easy: 'route', travel: 'travel', rest: 'moon', off: 'moon', chemo: 'drop', test: 'clip', race: 'flag', before: 'dots', after: 'dots' };
+  var KIND_ICON = { strengthA: 'dumbbell', strengthB: 'dumbbell', bag: 'glove', yoga: 'leaf', chair: 'wheel', band: 'band', bands: 'band', long: 'route', easy: 'route', travel: 'travel', rest: 'moon', off: 'moon', chemo: 'drop', test: 'clip', race: 'flag', before: 'dots', after: 'dots' };
   var STATUS_WORD = { planned: 'Planned', progress: 'In progress', done: 'Done', cancelled: 'Cancelled', chemo: 'Chemo', rest: 'Rest', optional: 'Optional', missed: 'Not logged', stopped: 'Stopped early' };
 
   /* ================= Plan engine ================= */
-  var TRAIN = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, long: 1, easy: 1, travel: 1 };
-  var COUNTS = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, long: 1, easy: 1, travel: 1, test: 1, race: 1 };
-  var LOGGABLE = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, long: 1, easy: 1, travel: 1, race: 1, yoga: 1, chemo: 1 };
+  var TRAIN = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, bands: 1, long: 1, easy: 1, travel: 1 };
+  var COUNTS = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, bands: 1, long: 1, easy: 1, travel: 1, test: 1, race: 1 };
+  var LOGGABLE = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, bands: 1, long: 1, easy: 1, travel: 1, race: 1, yoga: 1, chemo: 1 };
 
   /* ----- Repeat a week (6.1) -----
      Each calendar week shows one plan week. A repeated plan week runs twice
@@ -437,7 +437,7 @@
     var rt = P.tests.filter(function (t) { return t.id !== 'start' && t.dates.indexOf(iso) >= 0; })[0];
     if (rt) { p.kind = 'test'; p.test = rt.id; p.when = ''; }
     if (isAway(iso)) { p.away = true; if (TRAIN[p.kind]) { p.kind = 'travel'; delete p.mins; } }
-    if (p.kind === 'travel' || (p.kind === 'bag' && (P.phases[p.phase].bag || {}).shadow)) { p.when = ''; }
+    if (p.kind === 'travel' || p.kind === 'bands' || (p.kind === 'bag' && (P.phases[p.phase].bag || {}).shadow)) { p.when = ''; }
     /* No chair yet: chair days show the band circuit. A day that is already logged keeps what was logged. */
     if (p.kind === 'chair' || p.kind === 'long' || p.kind === 'easy') {
       var lg = state.sessions[iso];
@@ -523,7 +523,7 @@
     if (strength) {
       spec.guide = easy ? P.text.easy + ': half the sets.' : PH.halfSets ? PH.name + ': half the sets. Effort ' + PH.effort + '.' : (PH.sets ? PH.name + ': ' + PH.sets + ' sets of ' + PH.reps + '. Effort ' + PH.effort + '.' : '');
       S.items.forEach(function (it) { blocks.push(mk(it)); });
-    } else if (kind === 'band' || kind === 'travel') {
+    } else if (kind === 'band' || kind === 'bands' || kind === 'travel') {
       if (easy) { spec.guide = P.text.easy + ': half the sets.'; }
       S.items.forEach(function (it) { blocks.push(mk(it)); });
     } else if (kind === 'bag') {
@@ -702,7 +702,7 @@
   function exportPhaseDefault() {
     var p = dayPlan(clampIso(today()));
     if (EXPORT_PHASES.indexOf(p.phase) >= 0) { return p.phase; }
-    return p.phase === 'away' ? 'build' : 'foundation';
+    return p.phase === 'light' ? 'build' : 'foundation';
   }
   function clampIso(iso) { return iso < P.start ? P.start : iso > P.race ? P.race : iso; }
   function daybookText(phaseId) {
@@ -2944,7 +2944,7 @@
 
   /* ----- What supporters can see. Built from the log, but only ever from the parts listed here. ----- */
   /* Session names that are fine to show. Anything else, chemo, away and cancelled days included, is a rest day. */
-  var PUBLIC_KIND = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, long: 1, easy: 1, yoga: 1, test: 1, race: 1 };
+  var PUBLIC_KIND = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, bands: 1, long: 1, easy: 1, yoga: 1, test: 1, race: 1 };
   function publicDay(iso, now) {
     var p = dayPlan(iso), show = PUBLIC_KIND[p.kind] && !p.cancelled && !p.away;
     return { d: iso, t: show ? p.title : 'Rest day', done: !!(show && iso <= now && isDoneDay(p)) };
@@ -3672,9 +3672,11 @@
   function navigate() {
     var wanted = location.hash;
     if (!state.ui.cele && mine()) { celebrate(true); }
-    else if (state.ui.cele && today() === P.race && !state.ui.cele.seen.race && mine()) { celebrate(); }
+    else if (state.ui.cele && realToday() === P.race && !state.ui.cele.seen.race && mine()) { celebrate(); }
     route = parseHash();
     laserT = Date.now();
+    /* A new screen tries the chart library again if it failed before, and animates its charts once */
+    chartFail = false; chartSeen = {};
     if (route.name === 'today' && wanted && wanted !== '#/' && wanted !== '#') {
       history.replaceState(null, '', location.pathname + location.search + '#/');
     }
@@ -3726,16 +3728,16 @@
   /* ----- Charts: Chart.js from its CDN, loaded only when a chart is on screen. Every chart has a table. ----- */
   var CHART_SRC = 'https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js';
   var CHART_SRI = 'sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE';
-  var CH = {}, charts = {}, chartP = null, chartFail = false;
+  var CH = {}, charts = {}, chartP = null, chartFail = false, chartSeen = {};
   T.tables = {};
   function loadChartJs() {
     if (window.Chart) { return Promise.resolve(window.Chart); }
     if (chartP) { return chartP; }
     chartP = new Promise(function (res, rej) {
-      var el = document.createElement('script'), wait = setTimeout(function () { rej(new Error('slow')); }, 12000);
+      var el = document.createElement('script'), wait = setTimeout(function () { if (!window.Chart) { el.remove(); } rej(new Error('slow')); }, 12000);
       el.src = CHART_SRC; el.integrity = CHART_SRI; el.crossOrigin = 'anonymous'; el.referrerPolicy = 'no-referrer';
       el.onload = function () { clearTimeout(wait); if (window.Chart) { res(window.Chart); } else { rej(new Error('no chart')); } };
-      el.onerror = function () { clearTimeout(wait); rej(new Error('failed')); };
+      el.onerror = function () { clearTimeout(wait); el.remove(); rej(new Error('failed')); };
       document.head.appendChild(el);
     });
     /* Try again next time a chart is opened */
@@ -3754,6 +3756,8 @@
     C.defaults.borderColor = '#E2D8EE';
     C.defaults.maintainAspectRatio = false;
     C.defaults.plugins.legend.position = 'bottom';
+    /* A series cannot be hidden by tapping the legend: there is no keyboard way to do it, and the label would no longer match */
+    C.defaults.plugins.legend.onClick = null;
     C.defaults.plugins.legend.labels.usePointStyle = true;
     C.defaults.plugins.legend.labels.padding = 16;
   }
@@ -3770,7 +3774,9 @@
         try { cfg = CH[id] && CH[id](); } catch (e) { cfg = null; }
         if (!cfg) { return; }
         cfg.options = cfg.options || {};
-        cfg.options.animation = reduced() ? false : { duration: 700 };
+        /* Animate only the first time a chart is drawn on a screen; redraws after a change are instant */
+        cfg.options.animation = reduced() || chartSeen[id] ? false : { duration: 700 };
+        chartSeen[id] = 1;
         charts[id] = new C(cv, cfg);
       });
     }, function () {
@@ -3781,10 +3787,14 @@
   /* No chart today (offline, or the CDN did not answer): the table takes its place */
   function noChart(id) {
     var w = $('#cw-' + id), b = $('[data-act="ch-table"][data-c="' + id + '"]'), box = $('#tb-' + id);
+    var had = !!b && b === document.activeElement;
     if (w) { w.outerHTML = '<p class="muted small" id="cw-' + id + '">The chart could not load just now, so here are the numbers.</p>'; }
     if (b) { b.remove(); }
     if (box) { box.hidden = false; }
+    if (had) { var tw = box && box.querySelector('.tbl-wrap, [tabindex]'); if (tw) { tw.focus(); } say('The chart could not load just now, so here are the numbers.'); }
   }
+  var TB_NAME = { arms: 'arm sizes', tests: 'test results', long: 'long pushes', wt: 'weight', 'sp-long': 'long pushes', 'sp-arms': 'arm sizes' };
+  function togText(id, open) { return (open ? 'Hide the table' : 'Show as table') + (TB_NAME[id] ? '<span class="vh">: ' + TB_NAME[id] + '</span>' : ''); }
   function chartBox(id, label, make, table) {
     CH[id] = make;
     var open = !!T.tables[id];
@@ -3792,7 +3802,7 @@
       return '<div class="chart"><p class="muted small" id="cw-' + id + '">The chart could not load just now, so here are the numbers.</p><div id="tb-' + id + '" class="ch-tb">' + table + '</div></div>';
     }
     return '<div class="chart"><div class="ch-wrap" id="cw-' + id + '"><canvas data-chart="' + id + '" role="img" aria-label="' + esc(label) + '"></canvas></div>' +
-      '<button class="btn ghost slim" data-act="ch-table" data-c="' + id + '" aria-expanded="' + open + '" aria-controls="tb-' + id + '">' + (open ? 'Hide the table' : 'Show as table') + '</button>' +
+      '<button class="btn ghost slim" data-act="ch-table" data-c="' + id + '" aria-expanded="' + open + '" aria-controls="tb-' + id + '">' + togText(id, open) + '</button>' +
       '<div id="tb-' + id + '" class="ch-tb"' + (open ? '' : ' hidden') + '>' + table + '</div></div>';
   }
   /* A plain table. The wrapper scrolls sideways on a narrow screen, so it can take the keyboard focus. */
@@ -3854,12 +3864,23 @@
   }
   /* Tests: each result as a share of the Start Line result, so different units sit on one chart */
   var TEST_COLS = [MUTED, PCUK, AMBER];
+  /* Start Line is an outline, Retest 1 solid, Retest 2 striped, so the bars differ in more than colour */
+  function testFill(i) {
+    if (i % 3 === 1) { return TEST_COLS[1]; }
+    if (i % 3 === 0) { return 'rgba(90, 80, 104, 0.12)'; }
+    var c = document.createElement('canvas'), x = c.getContext && c.getContext('2d');
+    if (!x) { return TEST_COLS[2]; }
+    c.width = c.height = 8; x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, 8, 8);
+    x.strokeStyle = TEST_COLS[2]; x.lineWidth = 2.5; x.beginPath();
+    x.moveTo(0, 8); x.lineTo(8, 0); x.moveTo(-2, 2); x.lineTo(2, -2); x.moveTo(6, 10); x.lineTo(10, 6); x.stroke();
+    return x.createPattern(c, 'repeat');
+  }
   function testsCfg(saved, items) {
     return function () {
       var base = state.tests.start;
       return { type: 'bar', data: { labels: items.map(function (f) { return f.label; }), datasets: saved.map(function (t, i) {
         var r = state.tests[t.id];
-        return { label: t.name, backgroundColor: TEST_COLS[i % 3], borderRadius: 4, maxBarThickness: 22, data: items.map(function (f) { return r[f.id] != null && base[f.id] ? Math.round(r[f.id] / base[f.id] * 100) : null; }) };
+        return { label: t.name, backgroundColor: testFill(i), borderColor: TEST_COLS[i % 3], borderWidth: i === 1 ? 0 : 2, borderRadius: 4, maxBarThickness: 22, data: items.map(function (f) { return r[f.id] != null && base[f.id] ? Math.round(r[f.id] / base[f.id] * 100) : null; }) };
       }) }, options: { indexAxis: 'y', scales: { x: { beginAtZero: true, title: { display: true, text: 'Start Line = 100', color: MUTED }, ticks: { color: INK } }, y: { ticks: { color: INK, autoSkip: false, callback: function (v) { var l = this.getLabelForValue(v); return this.chart.width < 520 && l.length > 13 ? l.slice(0, 12).trim() + '\u2026' : l; } } } } } };
     };
   }
@@ -3933,14 +3954,18 @@
     }
     if (testSaved('retest1')) { got.retest1 = ''; }
     if (testSaved('retest2')) { got.retest2 = ''; }
-    if (t === P.race) { got.race = ''; }
+    /* Race day counts only on the real day, so looking ahead with Try another day does not use it up */
+    if (realToday() === P.race) { got.race = ''; }
     return got;
   }
   /* quiet: note what has been reached without celebrating (first run, or a copy from another device) */
   function celebrate(quiet) {
-    var ce = state.ui.cele, got = earned(), best = bestPush(), said = [], any = false;
-    if (!ce) { state.ui.cele = { seen: {}, best: best }; Object.keys(got).forEach(function (k) { state.ui.cele.seen[k] = 1; }); lsSave(); return ''; }
-    Object.keys(got).forEach(function (k) { if (!ce.seen[k]) { ce.seen[k] = 1; if (!quiet) { any = true; if (got[k]) { said.push(got[k]); } } } });
+    var ce = state.ui.cele, got = earned(), best = bestPush(), said = [], any = false, cur = calWeekOf(today());
+    if (!ce && quiet) { state.ui.cele = { seen: {}, best: best }; Object.keys(got).forEach(function (k) { state.ui.cele.seen[k] = 1; }); lsSave(); return ''; }
+    /* A brand-new device celebrates its very first session */
+    if (!ce) { ce = state.ui.cele = { seen: {}, best: 0 }; }
+    /* A full week is celebrated only while it is the current week; one completed later (by a cancelled day) is noted quietly */
+    Object.keys(got).forEach(function (k) { if (!ce.seen[k]) { ce.seen[k] = 1; if (!quiet && !(/^wk:/.test(k) && +k.slice(3) !== cur)) { any = true; if (got[k]) { said.push(got[k]); } } } });
     if (best > ce.best) { if (ce.best > 0 && !quiet) { any = true; said.push('Your longest push yet: ' + Math.round(best / 60) + ' minutes.'); } ce.best = best; }
     lsSave();
     if (any) { confetti(); }
@@ -4568,7 +4593,7 @@
     },
     'wt-log': function () {
       var t = today();
-      openKeypad({ title: 'Weight today', cue: 'KG', unit: 'kg', value: state.weights[t] != null ? state.weights[t] : null, dec: true, max: 250, min: 30, onOk: function (v) {
+      openKeypad({ title: 'Weight today', cue: 'KG', unit: 'kg', value: state.weights[t] != null ? state.weights[t] : null, dec: true, max: 250, min: 30, minWhy: 'That looks too low. The least is 30.', onOk: function (v) {
         state.weights[t] = Math.round(v * 10) / 10;
         save();
         var f = fuelDrop();
@@ -4588,7 +4613,7 @@
       var id = el.dataset.c, box = $('#tb-' + id), open = !T.tables[id];
       if (!box) { return; }
       T.tables[id] = open; box.hidden = !open;
-      el.setAttribute('aria-expanded', String(open)); el.textContent = open ? 'Hide the table' : 'Show as table';
+      el.setAttribute('aria-expanded', String(open)); el.innerHTML = togText(id, open);
     },
     'exp-kind': function (el) {
       T.csvKind = el.dataset.k;
@@ -4691,6 +4716,8 @@
     }
     if (tool.onKey && !e.ctrlKey && !e.metaKey && !e.altKey && tool.onKey(e)) { e.preventDefault(); }
   });
+  /* Every screen change sets its own scroll position, so the browser must not restore an old one when a tool closes */
+  if ('scrollRestoration' in history) { history.scrollRestoration = 'manual'; }
   window.addEventListener('popstate', function () {
     if (tool) { closeTool(true); }
     /* Something that has to wait until a tool has fully closed, such as going to another screen */
@@ -4700,7 +4727,7 @@
   });
   window.addEventListener('hashchange', function () { if (tool) { closeTool(true); } navigate(); });
   var resizeT = null, lastW = window.innerWidth, wasWide = wide();
-  window.addEventListener('resize', function () {
+  function relayout(textSize) {
     footPad();
     if (wide() !== wasWide) {
       wasWide = wide();
@@ -4719,12 +4746,22 @@
         }
         if (fa && fa !== document.body) { fa.scrollIntoView({ block: 'nearest' }); }
       }
-    } else if (window.innerWidth === lastW) { return; }
+    } else if (window.innerWidth === lastW && !textSize) { return; }
     /* The diary is measured again once the new width has settled */
     lastW = window.innerWidth;
     clearTimeout(resizeT);
     resizeT = setTimeout(function () { if (route.name === 'today' && !tool) { paintDiary(); } }, 150);
-  });
+  }
+  window.addEventListener('resize', function () { relayout(false); });
+  /* A change of text size while the app is open (browser text zoom) also lays the diary out again */
+  if (window.ResizeObserver) {
+    var remProbe = document.createElement('span'), lastRem = 0;
+    remProbe.setAttribute('aria-hidden', 'true');
+    remProbe.style.cssText = 'position:absolute;top:0;left:0;width:1rem;height:1px;visibility:hidden;pointer-events:none';
+    document.body.appendChild(remProbe);
+    lastRem = remProbe.offsetWidth;
+    new ResizeObserver(function () { var r = remProbe.offsetWidth; if (r && r !== lastRem) { lastRem = r; relayout(true); } }).observe(remProbe);
+  }
   /* If the app is left open overnight, move on to the new day when it is next looked at */
   var openedOn = realToday();
   document.addEventListener('visibilitychange', function () {

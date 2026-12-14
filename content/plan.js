@@ -29,8 +29,8 @@ var PLAN = {
       sets: '2 to 3', reps: '10 to 12', repRange: [10, 12], effort: '6 to 7',
       bag: { rounds: 6, work: 120, rest: 60, label: '6 rounds of 2 min, 1 min rest' }
     },
-    away: {
-      name: 'Away (lighter)',
+    light: {
+      name: 'Lighter week',
       sets: '2', reps: '15', effort: '6',
       bag: { rounds: 3, work: 120, rest: 0, shadow: true, label: 'Shadow boxing: 3 rounds of 2 min' }
     },
@@ -64,8 +64,8 @@ var PLAN = {
     { n: 3, phase: 'foundation', long: 20 },
     { n: 4, phase: 'foundation', long: 30 },
     { n: 5, phase: 'foundation', long: 40 },
-    { n: 6, phase: 'away', long: null, pin: true,
-      days: { 0: { kind: 'travel' }, 3: { kind: 'travel' }, 4: { kind: 'travel' }, 6: { kind: 'rest' } },
+    { n: 6, phase: 'light', long: null, pin: true,
+      days: { 0: { kind: 'bands' }, 3: { kind: 'bands' }, 4: { kind: 'bands' }, 6: { kind: 'rest' } },
       note: 'Lighter week. No long push.' },
     { n: 7, phase: 'build', long: 45 },
     { n: 8, phase: 'build', long: 60 },
@@ -241,6 +241,19 @@ var PLAN = {
     race: { title: 'Race day', short: 'Race day' },
     travel: {
       title: 'Travel session', short: 'Travel',
+      note: 'Bands only. About 30 min.',
+      items: [
+        { ex: 'band-chest', sets: 2, reps: [15, 15] },
+        { ex: 'band-row', sets: 2, reps: [15, 15] },
+        { ex: 'band-pullapart', sets: 2, reps: [15, 15] },
+        { ex: 'band-pushdown', sets: 2, reps: [15, 15] },
+        { ex: 'band-curl', sets: 2, reps: [15, 15] },
+        { ex: 'band-extrot', sets: 2, reps: [15, 15] },
+        { ex: 'shadow', sets: 3, secs: [120, 120] }
+      ]
+    },
+    bands: {
+      title: 'Bands session', short: 'Bands',
       note: 'Bands only. About 30 min.',
       items: [
         { ex: 'band-chest', sets: 2, reps: [15, 15] },
