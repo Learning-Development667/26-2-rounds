@@ -444,6 +444,7 @@ body.tooling #app { filter: blur(9px); }
   .btn.danger:hover { background: #8A1F23; }
   .tm-go.running:hover { background: #1F1033; }
   a:hover { color: var(--deep); }
+  .on-deep a:hover { color: #FFFFFF; }
   .btn:hover, a.btn:hover { color: #FFFFFF; }
   .btn.ghost:hover, a.btn.ghost:hover { color: var(--purple); }
   .btn.quiet:hover { color: var(--deep); }
@@ -502,7 +503,7 @@ body.tooling #app { filter: blur(9px); }
 @media (min-width: 56.25em) {
   .tool-in.tool-rounds { max-width: 920px; }
   .tool-rounds .tool-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px 24px; align-items: center; align-content: center; }
-  .tool-rounds .rnd { grid-column: 1; grid-row: 1 / span 3; align-self: stretch; align-content: center; }
+  .tool-rounds .rnd { grid-column: 1; grid-row: 1 / span 4; align-self: stretch; align-content: center; }
   .tool-rounds .tool-body > :not(.rnd) { grid-column: 2; }
   .tool-rounds .rnd-time { font-size: min(7.5rem, 170px); }
   #tool.full .tool-in.tool-rounds { max-width: none; }
@@ -513,7 +514,7 @@ body.tooling #app { filter: blur(9px); }
   #app { max-width: 1280px; }
   header { padding-left: 40px; padding-right: 40px; }
   main { padding: 28px 40px 48px; }
-  .today { display: grid; grid-template-columns: minmax(0, 9fr) minmax(0, 17fr); gap: 28px; align-items: start; }
+  .today { display: grid; grid-template-columns: minmax(390px, 9fr) minmax(0, 17fr); gap: 28px; align-items: start; }
   .pane-l { background: var(--soft); border: 1px solid var(--line); border-radius: 24px; padding: 16px 18px 18px; }
   .pane-l #histbar { margin-top: 18px; }
   .focus-day .dn { font-size: 2.75rem; }
@@ -571,7 +572,7 @@ body.tooling #app { filter: blur(9px); }
 <div id="tool" hidden></div>
 <div id="live" class="vh" aria-live="polite" role="status"></div>
 <noscript><p style="padding:24px">26.2 Rounds needs JavaScript switched on to work.</p></noscript>
-<script src="content/plan.js?v=0.3.0"></script>
-<script src="js/scripts.js?v=0.3.0"></script>
+<script src="content/plan.js?v=0.3.1"></script>
+<script src="js/scripts.js?v=0.3.1"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.3.0';
+  var VERSION = '0.3.1';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 3;
@@ -732,7 +732,7 @@
   /* The Save bar sticks to the bottom of the screen. Keep whatever has the focus clear of it. */
   function footPad() {
     var f = $('#main .sticky-foot');
-    document.documentElement.style.scrollPaddingBottom = f ? (f.offsetHeight + 12) + 'px' : '';
+    document.documentElement.style.scrollPaddingBottom = f ? (f.offsetHeight + 12) + 'px' : '24px';
   }
   function flash(r, text, kind, icon) { T.msg = { r: r, text: text, kind: kind || '', icon: icon || '' }; say(text); }
   /* Writing the same text again still costs a redraw, so only write a change */
@@ -1369,7 +1369,7 @@
     function setFull(on) {
       var host = $('#tool'), b = $('#rnd-full'), de = document.documentElement;
       host.classList.toggle('full', on);
-      if (b) { b.setAttribute('aria-pressed', String(on)); b.lastChild.textContent = on ? 'Leave full screen' : 'Full screen'; }
+      if (b) { b.lastChild.textContent = on ? 'Leave full screen' : 'Full screen'; }
       /* Older Safari has its own names for these, and does not hand back a promise */
       try {
         var rq = de.requestFullscreen || de.webkitRequestFullscreen, ex = document.exitFullscreen || document.webkitExitFullscreen, pr = null;
@@ -1394,9 +1394,9 @@
         '<div class="rnd-ctl" id="rnd-more"><button class="btn quiet" id="rnd-skip" data-act="rt-skip">Skip</button>' +
         '<button class="switch" role="switch" data-act="rt-sound" id="rnd-sound" aria-checked="' + !!state.settings.sound + '"><span class="sl">Bell sound<small>The screen shows every change as well.</small></span><span class="so">' + (state.settings.sound ? 'On' : 'Off') + '</span><span class="sw"></span></button>' +
         (navigator.wakeLock ? '' : '<p class="muted small">This phone may dim its screen. Tap the screen now and then to keep it awake.</p>') +
-        '<button class="btn quiet slim big-only" id="rnd-full" data-act="rt-full" aria-pressed="false">' + ic('grid', 20) + 'Full screen</button>' +
         '<p class="muted small big-only">Space pauses and carries on. Esc closes and keeps your place.</p>' +
-        '</div>',
+        '</div>' +
+        '<button class="btn quiet slim big-only" id="rnd-full" data-act="rt-full">' + ic('grid', 20) + 'Full screen</button>',
       onMount: function () { document.addEventListener('visibilitychange', hidden); document.addEventListener('fullscreenchange', fsChange); document.addEventListener('webkitfullscreenchange', fsChange); paintSeg(); },
       /* Space pauses and carries on, as on a video. A button that has the focus still gets its own Space. */
       onKey: function (e) {
@@ -1513,7 +1513,7 @@
       (W ? '' : '<div class="seg" role="group" aria-label="Diary view">' +
         '<button data-act="view" data-v="diary" aria-pressed="' + (state.ui.view === 'diary') + '">Days</button>' +
         '<button data-act="view" data-v="history" aria-pressed="' + (state.ui.view === 'history') + '">' + ic('grid', 18) + 'History</button></div>') + '</div>' +
-      (W ? '<div id="diary" tabindex="-1"></div>' + nav + '<div id="histbar"></div><div id="hist2" tabindex="-1"></div>'
+      (W ? '<div id="diary" tabindex="-1"></div>' + nav + '<div id="histbar"></div><div id="hist2" tabindex="-1" role="group" aria-label="History"></div>'
         : '<div id="histbar"></div><div id="diary" tabindex="-1"></div>' + nav) + '</section>';
     var regs = REGIONS.map(function (r) {
       var open = W || state.ui.region === r.id;
@@ -1564,7 +1564,7 @@
       iso = addDays(start, i);
       if (iso < r.lo || iso > r.hi) { cells += '<span class="cell out" aria-hidden="true"><span class="dn">' + toDate(iso).getUTCDate() + '</span></span>'; continue; }
       p = dayPlan(iso); st = dayStatus(p);
-      cells += '<button class="cell st-' + st + (iso === t ? ' is-today' : '') + (iso === f ? ' is-focus' : '') + '" data-act="focus" data-iso="' + iso + '" aria-pressed="' + (iso === f) + '">' +
+      cells += '<button class="cell st-' + st + (iso === t ? ' is-today' : '') + (iso === f ? ' is-focus' : '') + '" data-act="focus" data-iso="' + iso + '" aria-pressed="' + (iso === f) + '"' + (iso === f ? '' : ' tabindex="-1"') + '>' +
         '<span class="vh">' + WD[p.dow] + '</span> <span class="dn">' + toDate(iso).getUTCDate() + '</span> <span class="vh">' + MO[toDate(iso).getUTCMonth()] + '. ' + esc(p.title) + '. ' + STATUS_WORD[st] + '.' + (iso === t ? ' Today.' : '') + '</span>' +
         '<span class="di">' + ic(statusIcon(p, st), 18) + '</span><span class="bar"></span></button>';
     }
@@ -1627,9 +1627,13 @@
     to = to < r.lo ? r.lo : to > r.hi ? r.hi : to;
     return setFocusDay(to, n);
   }
-  function stepDayKey(n) {
-    var r = range(), to = addDays(state.ui.focus, n);
+  function stepDayKey(n, from) {
+    /* Inside the Change this day box the arrows do nothing, so a half made choice is never thrown away */
+    if (from && from.closest && from.closest('#daybox')) { return; }
+    var a = document.activeElement, had = !!a && a !== document.body, key = keyOf(a), r = range(), to = addDays(state.ui.focus, n);
     setFocusDay(to < r.lo ? r.lo : to > r.hi ? r.hi : to, n);
+    /* If the thing that had the focus was redrawn, find it again, or fall back to the day */
+    if (had && document.activeElement === document.body && !focusKey(key)) { ($('#diary .focus-day') || $('#diary .cell.is-focus') || $('#diary')).focus({ preventScroll: true }); }
   }
   function setView(v) {
     if (state.ui.view === v || wide()) { return; }
@@ -1658,8 +1662,9 @@
         if (host.firstChild && !reduced()) { host.firstChild.style.transform = 'translateX(' + (dx * 0.5) + 'px)'; }
       } else {
         /* Pull down on the days, from the top of the page, to open History. History itself scrolls as normal. */
-        if (state.ui.view === 'diary' && dy > 64 && window.scrollY <= 0) { d = null; setView('history'); return; }
-        if (d.touch && state.ui.view === 'diary' && !(host.style.touchAction === 'pan-down' && e.clientY < d.ly)) { window.scrollBy(0, d.ly - e.clientY); }
+        var days = wide() || state.ui.view === 'diary';
+        if (!wide() && state.ui.view === 'diary' && dy > 64 && window.scrollY <= 0) { d = null; setView('history'); return; }
+        if (d.touch && days && !(host.style.touchAction === 'pan-down' && e.clientY < d.ly)) { window.scrollBy(0, d.ly - e.clientY); }
         d.ly = e.clientY;
       }
     });
@@ -2296,7 +2301,11 @@
   }
   function testField(id) { return P.testBody.concat(P.testItems).filter(function (f) { return f.id === id; })[0]; }
   function focusHead() {
-    if (route.name === 'today' && focusKey('act=region|r=session')) { return; }
+    if (route.name === 'today') {
+      if (focusKey('act=region|r=session')) { return; }
+      var rh = $('#rg-session .region-h[tabindex]');
+      if (rh) { rh.focus({ preventScroll: true }); return; }
+    }
     var hd = $('#main h2'); if (hd) { hd.focus({ preventScroll: true }); }
   }
 
@@ -2667,7 +2676,7 @@
       if (route.name === 'today' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
           !(e.target.closest && e.target.closest('input, textarea, select, [contenteditable]'))) {
         e.preventDefault();
-        stepDayKey(e.key === 'ArrowLeft' ? -1 : 1);
+        stepDayKey(e.key === 'ArrowLeft' ? -1 : 1, e.target);
       }
       return;
     }
@@ -2694,7 +2703,25 @@
   var resizeT = null, lastW = window.innerWidth, wasWide = wide();
   window.addEventListener('resize', function () {
     footPad();
-    if (wide() !== wasWide) { wasWide = wide(); lastW = window.innerWidth; if (!tool) { refresh(); } return; }
+    if (wide() !== wasWide) {
+      wasWide = wide(); lastW = window.innerWidth;
+      if (!tool) {
+        /* Keep the card in use open, and the focus on something, when the layout changes */
+        var fa = document.activeElement, onToday = route.name === 'today', had = !!fa && fa !== document.body && $('#main').contains(fa);
+        var sec = onToday && had && fa.closest ? fa.closest('.region') : null, rid = sec ? sec.id.slice(3) : null;
+        if (rid && !wasWide) { state.ui.region = rid; save(); }
+        refresh();
+        fa = document.activeElement;
+        if (had && (!fa || fa === document.body)) {
+          var to = rid ? ($('#rg-' + rid + ' .region-h[tabindex]') || $('#rg-' + rid + ' .region-h button')) : onToday ? ($('#diary .focus-day') || $('#diary .cell.is-focus')) : null;
+          to = to || $('#main h2');
+          if (to) { to.focus({ preventScroll: true }); }
+          fa = document.activeElement;
+        }
+        if (fa && fa !== document.body) { fa.scrollIntoView({ block: 'nearest' }); }
+      }
+      return;
+    }
     if (window.innerWidth === lastW) { return; }
     lastW = window.innerWidth;
     clearTimeout(resizeT);
