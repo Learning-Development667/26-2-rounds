@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.4.2';
+  var VERSION = '0.4.3';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 4;
@@ -212,14 +212,22 @@
   var lastParts = explode(state);
   function stamp() {
     var now = explode(state), t = Date.now(), changed = false;
-    Object.keys(now).forEach(function (k) { if (now[k] !== lastParts[k]) { state.stamps[k] = t; changed = true; } });
-    Object.keys(lastParts).forEach(function (k) { if (!own(now, k)) { state.stamps[k] = t; changed = true; } });
+    /* A change made here is always newer than the copy it was made to, even if this device's clock is behind */
+    function mark(k) { state.stamps[k] = Math.max(t, (+state.stamps[k] || 0) + 1); changed = true; }
+    Object.keys(now).forEach(function (k) { if (now[k] !== lastParts[k]) { mark(k); } });
+    Object.keys(lastParts).forEach(function (k) { if (!own(now, k)) { mark(k); } });
     lastParts = now;
     if (changed) { markDirty(); }
   }
+  /* The log as it starts out, for telling what has been changed */
+  var blank = null;
+  function blankLog() { return blank || (blank = migrate(fresh())); }
+  /* Is anything of Mark's on this device? Any part of the log that is not as it starts out counts: plan changes, the helpline number and the safety log too. */
   function hasContent() {
-    return Object.keys(state.sessions).length > 0 || Object.keys(state.tests).length > 0 || state.diary.length > 0 || state.updates.length > 0 ||
-      state.settings.dumbbells.length > 0 || state.settings.hasChair || Object.keys(state.stamps).length > 0;
+    var b = blankLog();
+    function differs(a, d) { return Object.keys(d).some(function (k) { return JSON.stringify(a[k]) !== JSON.stringify(d[k]); }); }
+    return Object.keys(state.sessions).length > 0 || Object.keys(state.tests).length > 0 || state.diary.length > 0 || state.updates.length > 0 || state.safety.length > 0 ||
+      Object.keys(state.stamps).length > 0 || differs(state.settings, b.settings) || differs(state.plan, b.plan);
   }
 
   /* Things that only matter while the app is open */
@@ -2288,6 +2296,8 @@
      downloaded, so there is nothing extra to load and nothing from elsewhere runs here. */
   var CFG = null;             /* { key, pid, jg, emu } once config.js has loaded and looks right */
   var cfgState = 'wait';      /* wait, none, bad, ok */
+  var cfgSlow = false;        /* config.js has not come after five seconds, on a device with nothing of Mark's on it */
+  var RETRY = '<button class="btn ghost" data-act="cfg-retry">Try again</button>';
   var AUTHKEY = KEY + '.auth', SYNCKEY = KEY + '.sync', SUPKEY = KEY + '.sup', SIGNKEY = KEY + '.signin';
   function lsGet(k) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
   function lsSet(k, v) { try { if (v == null) { localStorage.removeItem(k); } else { localStorage.setItem(k, JSON.stringify(v)); } return true; } catch (e) { return false; } }
@@ -2325,8 +2335,11 @@
     s.onload = function () { end(true, fin); };
     s.onerror = function () { end(false, false); };
     document.head.appendChild(s);
-    /* A slow connection must not hold the app up */
-    setTimeout(function () { end(false, false); }, 5000);
+    /* A slow connection must not hold the app up. A supporter's device is not shown Mark's Today instead: it waits, with a way to try again. */
+    setTimeout(function () {
+      if (fin) { return; }
+      if (mine()) { end(false, false); } else { cfgSlow = true; if (!tool) { refresh(); } }
+    }, 5000);
   }
 
   /* ----- Talking to Firebase ----- */
@@ -2382,11 +2395,24 @@
   function fsGet(path, tok) {
     return http(fsUrl('/' + path), { token: tok }).then(docOut, function (e) { if (e.status === 404) { return null; } throw e; });
   }
-  function fsQuery(coll, limit, tok, parent) {
+  function fsQuery(coll, limit, tok, parent, after) {
     var q = { structuredQuery: { from: [{ collectionId: coll }], orderBy: [{ field: { fieldPath: 'at' }, direction: 'DESCENDING' }], limit: limit } };
+    if (after) { q.structuredQuery.startAt = { values: [after], before: false }; }
     return http(fsUrl((parent ? '/' + parent : '') + ':runQuery'), { method: 'POST', json: q, token: tok }).then(function (rows) {
-      return (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.document; }).map(function (r) { return docOut(r.document); });
+      return (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.document; }).map(function (r) { var o = docOut(r.document); o._cur = (r.document.fields || {}).at || null; return o; });
     });
+  }
+  /* The rules give out 50 at a time at most, so a longer list is fetched in steps, each one starting after the last */
+  function fsQueryAll(coll, n, tok, parent) {
+    var got = [];
+    function step() {
+      var ask = Math.min(50, n - got.length);
+      return fsQuery(coll, ask, tok, parent, got.length ? got[got.length - 1]._cur : null).then(function (rows) {
+        got = got.concat(rows);
+        return rows.length < ask || got.length >= n || !got[got.length - 1]._cur ? got : step();
+      });
+    }
+    return step();
   }
   function fsBatch(paths) {
     return http(fsUrl(':batchGet'), { method: 'POST', json: { documents: paths.map(function (p) { return fsRoot() + '/' + p; }) } }).then(function (rows) {
@@ -2437,16 +2463,14 @@
     }, function (e) {
       tokenWait = null;
       /* Firebase no longer accepts this sign-in. Local data stays exactly as it is. */
-      if (!e.net && e.status >= 400 && e.status < 500 && e.status !== 429 && auth === who) { signOut(); flash('settings:sync', 'You have been signed out. Your log is still on this device. Sign in again to carry on syncing.', 'warn'); if (!tool) { refresh(); } }
+      if (!e.net && e.status >= 400 && e.status < 500 && e.status !== 429 && auth === who) { signOut(); flash('settings:sync', 'You have been signed out. Your log is still on this device. Sign in again to carry on syncing.', 'warn'); T.msg.keep = true; if (!tool) { refresh(); } }
       throw e;
     });
     return tokenWait;
   }
-  var gen = 0, syncGen = 0;  /* gen goes up at every sign-out. A sync that began before it must not carry on. */
-  function live(v) { if (syncGen !== gen) { var e = new Error('stopped'); e.later = true; throw e; } return v; }
   function signOut() {
-    gen++;
     auth = null; keepAuth();
+    syncGen++;
     meta.base = null; putMeta();
     clearTimeout(syncTimer);
     SY.st = 'idle'; SY.err = '';
@@ -2507,6 +2531,8 @@
   function tryLink(email, code) {
     SY.busyLink = 'Signing in...';
     return finishLink(email, code).then(afterSignIn, function (e) {
+      /* A link that is used up or too old is no use again, so the card goes back to offering a new one */
+      if (/OOB_CODE/.test(e && e.code || '')) { linkCode = ''; }
       flash('settings:sync', signErr(e), 'warn');
     }).then(function () { SY.busyLink = ''; if (!tool) { refresh(); settle(); } });
   }
@@ -2547,12 +2573,11 @@
   function photoData(id, tok) {
     return photoGet(id).then(function (p) {
       if (p || !tok || noPhoto[id]) { return p; }
-      var g = gen;
+      var w = wipes;
       return fsGet('private/state/photos/' + id, tok).then(function (d) {
-        if (g !== gen) { return null; }
         if (!okPhoto(d)) { noPhoto[id] = 1; return null; }
         var q = { data: d.data, w: +d.w || 0, h: +d.h || 0 };
-        photoPut(id, q).catch(nothing);
+        if (w === wipes) { photoPut(id, q).catch(nothing); }
         return q;
       }, function () { return null; });
     });
@@ -2624,7 +2649,12 @@
     lsSet(SYNCKEY, meta);
   }
   var SY = { st: 'idle', err: '', busyLink: false };
-  var syncing = false, syncAgain = false, syncTimer = null, seq = 0;
+  var syncing = false, syncAgain = false, syncTimer = null, seq = 0, syncP = null;
+  /* syncGen goes up at sign-out and when this device is cleared, so a sync already under way stops there.
+     wipes goes up when the log held here is swapped from outside a sync (this device is cleared, or another tab has
+     saved its own copy): nothing still in the air may then write the older log back. */
+  var syncGen = 0, wipes = 0;
+  function stillOn(gen) { if (gen !== syncGen) { var x = new Error('stopped'); x.stopped = true; throw x; } }
   function markDirty() {
     seq++;
     if (!meta.dirty) { meta.dirty = true; putMeta(); }
@@ -2632,7 +2662,7 @@
   }
   function setSync(st, e) {
     SY.st = st;
-    SY.err = st === 'err' ? (e && e.big ? 'Your log has grown too big to sync. Tell whoever looks after the app.' : e && e.status === 403 ? 'Firebase would not allow it. Check the rules still have your user ID in them.' : errText(e)) : '';
+    SY.err = st === 'err' ? (e && e.newer ? 'Another device has a newer version of the app. Close the app on this device and open it again to update it.' : e && e.big ? 'Your log has grown too big to sync. Tell whoever looks after the app.' : e && e.status === 403 ? 'Firebase would not allow it. Check the rules still have your user ID in them.' : errText(e)) : '';
     var el = $('#sync-line');
     if (el) { setText(el, syncLine()); }
   }
@@ -2655,22 +2685,25 @@
   function typing() { var a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'checkbox' && a.type !== 'file'); }
   function syncNow() {
     clearTimeout(syncTimer);
+    if (behind) { catchUp(); }
     if (!isOwner()) { return Promise.resolve(false); }
     if (syncing) { syncAgain = true; return Promise.resolve(false); }
     /* Never change what is on screen under a tool, a timer or a half-typed message */
     if (tool || typing()) { syncSoon(8000); return Promise.resolve(false); }
     if (navigator.onLine === false) { setSync('offline'); return Promise.resolve(false); }
-    syncing = true; syncGen = gen; setSync('busy');
-    return getToken().then(function (tok) { return pull(tok, 0); }).then(function () {
+    syncing = true; setSync('busy');
+    var gen = syncGen;
+    syncP = getToken().then(function (tok) { return pull(tok, 0, gen); }).then(function () {
       meta.at = Date.now(); putMeta(); setSync('idle');
       return true;
     }, function (e) {
       /* The answer is true, or how long to wait before trying again, or false for not until something changes */
+      if (e && e.stopped) { setSync('idle'); return 600; }
       if (e && e.later) { setSync('idle'); return 8000; }
       if (!auth) { return false; }
       if (e && e.status === 403) { auth.owner = false; keepAuth(); if (!tool) { refresh(); } }
       setSync(e && e.net ? 'offline' : 'err', e);
-      return (e && e.status === 403) || (e && e.big) ? false : 60000;
+      return (e && e.status === 403) || (e && e.big) || (e && e.newer) ? false : 60000;
     }).then(function (res) {
       syncing = false; syncAgain = false;
       clearTimeout(syncTimer);
@@ -2678,6 +2711,7 @@
       else if (res) { syncSoon(res); }
       return res === true;
     });
+    return syncP;
   }
   /* The parts of the log, each as text, so two copies can be compared and merged part by part */
   function explode(s) {
@@ -2714,19 +2748,50 @@
   /* how: 'adopt' takes the other copy as it is. 'join' is a device syncing for the first time:
      the copy already in Firebase wins where both have something, and anything only on this
      device is kept. Otherwise, for each part, whichever copy changed it last wins. */
+  /* Two copies of a list that were both changed before change times were kept, on two devices.
+     Start from the copy in Firebase, add what this device added and take out what this device took out. */
+  function blend(l, r, d) {
+    var A, B, D;
+    function js(x) { return JSON.stringify(x); }
+    function plain(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
+    try { A = JSON.parse(l); B = JSON.parse(r); D = JSON.parse(d); } catch (e) { return r; }
+    if (Array.isArray(A) && Array.isArray(B) && Array.isArray(D)) {
+      var al = A.map(js), bl = B.map(js), dl = D.map(js);
+      B = B.filter(function (x) { var t = js(x); return dl.indexOf(t) < 0 || al.indexOf(t) >= 0; });
+      A.forEach(function (x) { var t = js(x); if (dl.indexOf(t) < 0 && bl.indexOf(t) < 0) { B.push(x); } });
+      if (B.length && B[0] && B[0].date && B[0].time) { B.sort(function (x, y) { return (x.date + x.time) < (y.date + y.time) ? -1 : 1; }); }
+      return js(B);
+    }
+    if (plain(A) && plain(B) && plain(D)) { Object.keys(A).forEach(function (j) { if (!own(B, j) && j !== '__proto__') { B[j] = A[j]; } }); return js(B); }
+    return r;
+  }
   function mergeStates(L, R, how) {
-    var lp = explode(L), rp = explode(R), all = {}, out = {}, st = {};
+    var lp = explode(L), rp = explode(R), all = {}, out = {}, st = {}, dflt = explode(blankLog());
+    /* A part filled in before change times were kept counts as changed long ago: it beats an untouched starting value and loses to any dated change */
+    function when(parts, stamps, k) { return +stamps[k] || (own(parts, k) && parts[k] !== dflt[k] ? 1 : 0); }
     [lp, rp, L.stamps, R.stamps].forEach(function (m) { Object.keys(m).forEach(function (k) { all[k] = 1; }); });
     Object.keys(all).forEach(function (k) {
-      var a = +L.stamps[k] || 0, b = +R.stamps[k] || 0, useR;
+      var a = when(lp, L.stamps, k), b = when(rp, R.stamps, k), ta = +L.stamps[k] || 0, tb = +R.stamps[k] || 0, useR, mix;
       if (how === 'adopt') { useR = true; }
-      else if (how === 'join') { useR = own(rp, k) || b > 0; }
+      else if (how === 'join') { useR = b > a || (b === a && own(rp, k)); }
       else { useR = b > a || (b === a && !own(lp, k)); }
       var src = useR ? rp : lp;
       if (own(src, k)) { out[k] = src[k]; }
-      if (how === 'adopt' || (how === 'join' && useR)) { if (b) { st[k] = b; } }
-      else if (a || b) { st[k] = Math.max(a, b); }
+      if (how === 'adopt') { if (tb) { st[k] = tb; } }
+      else if (ta || tb) { st[k] = Math.max(ta, tb); }
+      if (how === 'join' && a === 1 && b === 1 && lp[k] !== rp[k] && own(dflt, k) && k !== 'pub' && k !== 'plan/repeats') {
+        mix = blend(lp[k], rp[k], dflt[k]);
+        if (mix !== rp[k]) { out[k] = mix; st[k] = Date.now(); }
+      }
     });
+    /* What is on the supporter page: anything either copy lists is checked again, so nothing is left up by mistake */
+    if (how !== 'adopt' && own(out, 'pub') && lp.pub !== rp.pub) {
+      try {
+        var pw = JSON.parse(out.pub), po = JSON.parse(out.pub === lp.pub ? rp.pub : lp.pub);
+        Object.keys(po).forEach(function (j) { if (!own(pw, j) && j !== '__proto__') { pw[j] = ''; } });
+        out.pub = JSON.stringify(pw);
+      } catch (e) { /* keep the newer one as it is */ }
+    }
     var s = implode(out);
     s.stamps = st;
     s.ui = L.ui;
@@ -2751,13 +2816,17 @@
     T.drafts = {}; T.testDrafts = {};
     if (!tool && !typing()) { refresh(); }
   }
-  function pull(tok, tries) {
-    return fsGet('private/state', tok).then(live).then(function (remote) {
+  function pull(tok, tries, gen) {
+    return fsGet('private/state', tok).then(function (remote) {
+      stillOn(gen);
       if (tool || typing()) { var w = new Error('later'); w.later = true; throw w; }
       var R = null, needPush = false, how;
       if (remote) {
         if (typeof remote.json !== 'string') { throw new Error('remote copy unreadable'); }
-        R = migrate(JSON.parse(remote.json));
+        var rj = JSON.parse(remote.json);
+        /* Saved by a newer version of the app than this one. Merging would throw away what this version does not know about. */
+        if (+remote.v > SCHEMA || (rj && +rj.v > SCHEMA)) { var nv = new Error('newer'); nv.newer = true; throw nv; }
+        R = migrate(rj);
       }
       if (R && remote.rev !== meta.base) {
         how = meta.base == null ? 'join' : meta.dirty ? 'merge' : 'adopt';
@@ -2767,32 +2836,36 @@
         /* Whatever was waiting here has now been folded in, or lost to a newer change */
         meta.dirty = needPush;
       } else if (!R) { needPush = true; }
-      return uploadPhotos(tok).then(function () { return publish(tok); }).then(live).then(function () {
+      return uploadPhotos(tok, gen).then(function () { stillOn(gen); return publish(tok, gen); }).then(function () {
+        stillOn(gen);
         if (!needPush && !meta.dirty) { meta.base = remote ? remote.rev : null; putMeta(); return null; }
         var snap = seq, rev = Math.max(Date.now(), (remote ? +remote.rev || 0 : 0) + 1), json = JSON.stringify(syncable(state));
         if (json.length > 950000) { var big = new Error('too big'); big.big = true; throw big; }
         var wr = wSet('private/state', { json: json, rev: rev, v: SCHEMA });
         wr.currentDocument = remote ? { updateTime: remote._t } : { exists: false };
-        return fsCommit([wr], tok).then(live).then(function () {
+        return fsCommit([wr], tok).then(function () {
+          stillOn(gen);
           meta.base = rev; meta.dirty = seq !== snap; putMeta();
         }, function (e) {
+          stillOn(gen);
           /* Another device saved in the meantime. Fetch its copy and go round again. */
-          if ((e.code === 'FAILED_PRECONDITION' || e.code === 'ABORTED' || e.code === 'ALREADY_EXISTS' || e.status === 409) && tries < 3) { return pull(tok, tries + 1); }
+          if ((e.code === 'FAILED_PRECONDITION' || e.code === 'ABORTED' || e.code === 'ALREADY_EXISTS' || e.status === 409) && tries < 3) { return pull(tok, tries + 1, gen); }
           throw e;
         });
       });
     });
   }
-  function uploadPhotos(tok) {
+  function uploadPhotos(tok, gen) {
     var job = Promise.resolve();
     meta.up.slice().forEach(function (id) {
-      job = job.then(live).then(function () { return photoGet(id); }).then(live).then(function (p) {
+      job = job.then(function () { stillOn(gen); return photoGet(id); }).then(function (p) {
+        stillOn(gen);
         if (!p) { meta.up = meta.up.filter(function (x) { return x !== id; }); putMeta(); return null; }
-        return fsCommit([wSet('private/state/photos/' + id, { data: p.data, w: p.w, h: p.h })], tok).then(live).then(function () { meta.up = meta.up.filter(function (x) { return x !== id; }); putMeta(); });
+        return fsCommit([wSet('private/state/photos/' + id, { data: p.data, w: p.w, h: p.h })], tok).then(function () { stillOn(gen); meta.up = meta.up.filter(function (x) { return x !== id; }); putMeta(); });
       });
     });
     meta.gone.slice().forEach(function (id) {
-      job = job.then(live).then(function () { return fsCommit([wDel('private/state/photos/' + id)], tok); }).then(live).then(function () { meta.gone = meta.gone.filter(function (x) { return x !== id; }); putMeta(); });
+      job = job.then(function () { stillOn(gen); return fsCommit([wDel('private/state/photos/' + id)], tok); }).then(function () { stillOn(gen); meta.gone = meta.gone.filter(function (x) { return x !== id; }); putMeta(); });
     });
     return job;
   }
@@ -2828,9 +2901,14 @@
   }
   function jgClean(u) { u = typeof u === 'string' ? u.trim() : ''; return /^https:\/\/(www\.)?justgiving\.com\/[A-Za-z0-9\/_.~%-]{1,200}$/.test(u) ? u : ''; }
   function h32(s) { var h = 5381, i; for (i = 0; i < s.length; i++) { h = ((h << 5) + h + s.charCodeAt(i)) | 0; } return (h >>> 0).toString(36) + '.' + s.length; }
+  /* A diary entry written while trying another day keeps that day in the log, but supporters never see a date later than the day it was written */
+  function pubDay(e) {
+    var ms = +String(e.id).slice(1), d = ms > 1e12 && ms < 1e14 ? new Date(ms) : null, real = d ? d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) : '';
+    return real && e.date > real ? real : e.date;
+  }
   function pubItems() {
     var m = {};
-    state.diary.forEach(function (e) { if (e.shared) { m[e.id] = { kind: 'diary', text: e.text, date: e.date, time: e.time, feeling: e.feeling, energy: e.energy || 0, pid: e.photo || '', alt: e.alt || '' }; } });
+    state.diary.forEach(function (e) { if (e.shared) { m[e.id] = { kind: 'diary', text: e.text, date: pubDay(e), time: e.time, feeling: e.feeling, energy: e.energy || 0, pid: e.photo || '', alt: e.alt || '' }; } });
     state.updates.forEach(function (u) { m[u.id] = { kind: 'update', text: u.text, date: u.date, time: u.time, feeling: 0, energy: 0, pid: u.photo || '', alt: u.alt || '' }; });
     return m;
   }
@@ -2842,35 +2920,43 @@
   }
   /* Ask Firebase what is public rather than trust this device's notes, so anything public that
      should not be comes down, whichever device put it up and whatever went wrong at the time. */
-  function publish(tok) {
-    return pubIds(tok).then(live).then(function (ids) { return publishTo(tok, ids); });
+  function publish(tok, gen) {
+    return pubIds(tok).then(function (ids) { stillOn(gen); return publishTo(tok, gen, ids); });
   }
-  function publishTo(tok, ids) {
-    var want = pubItems(), have = {}, next = {}, changed = false, job = Promise.resolve();
+  function publishTo(tok, gen, ids) {
+    var want = pubItems(), have = {}, next = {}, changed = false, job = Promise.resolve(), w = wipes, fresh1 = [];
     if (own(state.pub, '~sum')) { have['~sum'] = state.pub['~sum']; }
     ids.forEach(function (id) { have[id] = own(state.pub, id) ? state.pub[id] : ''; });
     Object.keys(have).forEach(function (k) { next[k] = have[k]; });
     changed = JSON.stringify(next) !== JSON.stringify(state.pub);
-    function fin() { if (changed && syncGen === gen) { state.pub = next; save(); } }
+    /* What did go up or come down is still noted after a sign-out, but never into a log that has been cleared or swapped meanwhile */
+    function fin() { if (changed && w === wipes) { state.pub = next; save(); } }
     Object.keys(have).forEach(function (id) {
       if (id === '~sum' || own(want, id)) { return; }
-      job = job.then(live).then(function () { return fsCommit([wDel('public_updates/' + id + '/photo/main'), wDel('cheers/' + id), wDel('public_updates/' + id)], tok); }).then(function () { delete next[id]; changed = true; });
+      job = job.then(function () { stillOn(gen); return fsCommit([wDel('public_updates/' + id + '/photo/main'), wDel('cheers/' + id), wDel('public_updates/' + id)], tok); }).then(function () { delete next[id]; changed = true; });
     });
     Object.keys(want).forEach(function (id) {
       var it = want[id];
-      job = job.then(live).then(function () { return it.pid ? photoData(it.pid, tok) : null; }).then(function (ph) {
+      job = job.then(function () { stillOn(gen); return it.pid ? photoData(it.pid, tok) : null; }).then(function (ph) {
+        stillOn(gen);
         var doc = { kind: it.kind, text: it.text, date: it.date, time: it.time, feeling: it.feeling, energy: it.energy, photo: !!ph, alt: ph ? it.alt : '', pw: ph ? ph.w : 0, ph: ph ? ph.h : 0, at: +id.slice(1) || 0 };
         var hash = h32(JSON.stringify(doc) + '|' + (ph ? it.pid : ''));
         if (have[id] === hash) { return null; }
-        return fsCommit([wSet('public_updates/' + id, doc), ph ? wSet('public_updates/' + id + '/photo/main', { data: ph.data }) : wDel('public_updates/' + id + '/photo/main')], tok).then(function () { next[id] = hash; changed = true; });
+        return fsCommit([wSet('public_updates/' + id, doc), ph ? wSet('public_updates/' + id + '/photo/main', { data: ph.data }) : wDel('public_updates/' + id + '/photo/main')], tok).then(function () { next[id] = hash; changed = true; if (!own(have, id)) { fresh1.push(id); } });
       });
     });
-    job = job.then(live).then(function () {
+    job = job.then(function () {
+      stillOn(gen);
       var json = JSON.stringify(buildSummary()), hash = h32(json);
       if (have['~sum'] === hash) { return null; }
       return fsCommit([wSet('public_progress/summary', { json: json, at: Date.now() })], tok).then(function () { next['~sum'] = hash; changed = true; });
     });
-    return job.then(fin, function (e) { fin(); throw e; });
+    return job.then(fin, function (e) {
+      fin();
+      /* The log was cleared or swapped part way through. What had just gone up is not noted anywhere, so it comes down again. */
+      if (w !== wipes && fresh1.length) { fsCommit([].concat.apply([], fresh1.map(function (id) { return [wDel('public_updates/' + id + '/photo/main'), wDel('cheers/' + id), wDel('public_updates/' + id)]; })), tok).catch(nothing); }
+      throw e;
+    });
   }
 
   /* ----- The supporter page: what anyone with the link can see ----- */
@@ -2914,7 +3000,7 @@
     var first = S.st !== 'ok';
     if (first) { S.st = 'loading'; }
     S.busy = true;
-    Promise.all([fsGet('public_progress/summary'), fsQuery('public_updates', S.nUp + 1), fsQuery('comments', S.nCm + 1), isOwner() ? fsGet('public_progress/paused') : null]).then(function (r) {
+    Promise.all([fsGet('public_progress/summary'), fsQueryAll('public_updates', S.nUp + 1), fsQueryAll('comments', S.nCm + 1), isOwner() ? fsGet('public_progress/paused') : null]).then(function (r) {
       var sum = null;
       S.paused = !!r[3];
       try { sum = r[0] && typeof r[0].json === 'string' ? cleanSum(JSON.parse(r[0].json)) : null; } catch (e) { sum = null; }
@@ -2937,7 +3023,7 @@
     });
   }
   function loadHidden() {
-    getToken().then(function (tok) { return fsQuery('hidden', 50, tok, 'private/state'); }).then(function (rows) {
+    getToken().then(function (tok) { return fsQueryAll('hidden', 500, tok, 'private/state'); }).then(function (rows) {
       S.hidden = rows.map(cleanCm).filter(Boolean);
       if (route.name === 'today' && !tool) { paintRegion('supporters'); }
     }, nothing);
@@ -3003,13 +3089,16 @@
   }
   function supProgress() {
     var st = supState(), sum = S.sum, t = realToday(), h = '';
-    if (st === 'loading') { return '<p class="muted" role="status">Loading the latest from Mark...</p>'; }
-    if (st === 'off') { return '<p class="muted">The supporter page is not switched on yet.</p>'; }
+    if (st === 'loading') { return '<p class="muted" role="status">Loading the latest from Mark...</p>' + (cfgSlow && cfgState === 'wait' ? RETRY : ''); }
+    if (st === 'off') { return '<p class="muted">The supporter page could not be loaded, or is not switched on yet.</p>' + RETRY; }
     if (st === 'err') { return supErr(); }
     if (!sum) { return '<p class="muted">Mark\'s progress will appear here once he starts logging his training.</p>'; }
+    /* The week is worked out on Mark's device. After a new week starts it is out of date until his app next syncs. */
+    var thisWeek = sum.days.some(function (d) { return d.d === t; });
     h += '<div class="stats"><div class="stat"><span class="big" data-count="' + sum.done + '" data-ck="sp-done">' + sum.done + '</span><span class="lab">Sessions completed</span></div>' +
-      (sum.days.length ? '<div class="stat">' + ring(sum.wk.done, sum.wk.planned, sum.wk.done + ' of ' + sum.wk.planned + ' sessions done this week') + '<span class="lab">Sessions this week</span></div>' : '') + '</div>';
-    if (sum.days.length) {
+      (thisWeek ? '<div class="stat">' + ring(sum.wk.done, sum.wk.planned, sum.wk.done + ' of ' + sum.wk.planned + ' sessions done this week') + '<span class="lab">Sessions this week</span></div>' : '') + '</div>';
+    if (sum.days.length && !thisWeek) { h += '<div><h4 class="sub-h">This week</h4><p class="muted">This week\'s sessions will show here when Mark next opens his app.</p></div>'; }
+    if (thisWeek) {
       h += '<div><h4 class="sub-h">This week</h4><ul class="wk-list">' + sum.days.map(function (d) {
         return '<li' + (d.d === t ? ' class="now"' : '') + '><span class="wk-d">' + WD3[dow(d.d)] + ' ' + toDate(d.d).getUTCDate() + '</span><span class="wk-t">' + esc(d.t) + '</span>' +
           (d.d === t ? '<span class="tag">Today</span>' : '') + (d.done ? '<span class="status st-done">' + ic('tick', 16) + 'Done</span>' : '') + '</li>';
@@ -3056,7 +3145,7 @@
     if (st === 'loading') { return '<p class="muted">Loading...</p>'; }
     if (st !== 'ok') { return '<p class="muted">Mark\'s updates will appear here.</p>'; }
     if (!S.ups.length) { return '<p class="muted">Mark\'s updates, and the diary entries he chooses to share, will appear here.</p>'; }
-    return '<ul class="entries">' + S.ups.map(feedItem).join('') + '</ul>' + (S.moreUp && S.nUp < 45 ? '<button class="btn ghost" data-act="sup-more-up">Show earlier updates</button>' : '');
+    return '<ul class="entries">' + S.ups.map(feedItem).join('') + '</ul>' + (S.moreUp ? '<button class="btn ghost" data-act="sup-more-up">Show earlier updates</button>' : '');
   }
   function supComments() {
     var st = supState();
@@ -3065,7 +3154,7 @@
     if (!S.cms.length) { return '<p class="muted">No comments yet. Yours could be the first.</p>'; }
     return '<ul class="entries">' + S.cms.map(function (c) {
       return '<li class="entry" data-sid="cm:' + esc(c.id) + '"><div class="entry-h"><span>' + esc(c.name) + '</span><span class="when">' + esc(c.at ? cap(fmtStamp(c.at)) : 'Just now') + '</span></div><p>' + esc(c.message) + '</p></li>';
-    }).join('') + '</ul>' + (S.moreCm && S.nCm < 45 ? '<button class="btn ghost" data-act="sup-more-cm">Show more comments</button>' : '');
+    }).join('') + '</ul>' + (S.moreCm ? '<button class="btn ghost" data-act="sup-more-cm">Show more comments</button>' : '');
   }
   function commentForm() {
     var c = T.cm || (T.cm = { name: sup.name || '', message: '' });
@@ -3252,7 +3341,7 @@
     else if (!S.cms.length) { h += '<p class="muted">Comments from supporters will appear here.</p>'; }
     else {
       h += '<ul class="entries">' + S.cms.map(function (c) { return ownCm(c, false); }).join('') + '</ul>' +
-        (S.moreCm ? '<p class="muted small">These are the newest ' + S.cms.length + '. The supporter page has the rest.</p>' : '');
+        (S.moreCm ? '<button class="btn ghost" data-act="sup-more-cm">Show more comments</button>' : '');
     }
     if (S.hidden.length) {
       h += '<button class="link-btn" data-act="hid-toggle" aria-expanded="' + !!S.hidOpen + '">Hidden comments (' + S.hidden.length + ')<span class="chev">' + ic('chevD', 18) + '</span></button>';
@@ -3382,9 +3471,23 @@
     }
     if (d.photo) { photoGet(d.photo).then(show); } else { show(null); }
   }
+  function clearEverywhere() {
+    var old = state;
+    old.diary.concat(old.updates).forEach(function (e) { dropPhoto(e.photo); });
+    if (old.ui.draft.photo) { photoDel(old.ui.draft.photo); }
+    state = fresh();
+    /* Keep the record of what is on the supporter page, so the next sync knows what to take down */
+    state.pub = old.pub; state.stamps = old.stamps;
+    T.drafts = {}; T.testDrafts = {}; T.confirm = null;
+    save();
+    flash('settings:data', 'Everything is cleared, here and in your synced copy. The supporter page will empty in a few seconds.');
+    refresh(); focusKey('act=clear-ask');
+    syncSoon(300);
+  }
   function wipeLocal() {
     state.diary.concat(state.updates).forEach(function (e) { if (e.photo) { photoDel(e.photo); } });
     if (state.ui.draft.photo) { photoDel(state.ui.draft.photo); }
+    syncGen++; wipes++;
     state = fresh();
     lastParts = explode(state);
     T.drafts = {}; T.testDrafts = {}; T.confirm = null;
@@ -3425,7 +3528,7 @@
     else if (route.name === 'test') { h = viewTest(route.id); title = testDef(route.id).name + ' · 26.2 Rounds'; }
     else if (route.name === 'settings') { h = viewSettings(); title = 'Settings · 26.2 Rounds'; }
     else if (route.name === 'supporters') { h = viewSupporters(); title = 'Supporters · 26.2 Rounds'; }
-    else if (route.name === 'wait') { h = ''; }
+    else if (route.name === 'wait') { h = '<p class="muted" role="status">' + (cfgSlow ? 'Still loading. Check your connection.' : 'Loading...') + '</p>' + (cfgSlow ? RETRY : ''); }
     else { h = viewToday(); }
     m.innerHTML = '<div class="' + (animate ? 'screen ' : '') + (route.name === 'today' ? 'home' : route.name === 'supporters' ? 'sup-page' : 'page') + '">' + h + '</div>';
     document.title = title;
@@ -3457,7 +3560,8 @@
     /* An untouched session is rebuilt each visit, so a change in Settings shows straight away */
     T.drafts = {};
     T.confirm = null; T.openEx = null; T.dayOpen = false; T.reason = ''; T.offerOpen = false; T.pastOpen = false;
-    if (T.msg && !(route.name === 'today' && (T.msg.r === 'session' || T.msg.r === 'feel'))) { T.msg = null; }
+    if (T.msg && T.msg.keep && route.name === 'settings') { T.msg.keep = false; }
+    else if (T.msg && !T.msg.keep && !(route.name === 'today' && (T.msg.r === 'session' || T.msg.r === 'feel'))) { T.msg = null; }
     render(true);
     window.scrollTo(0, 0);
     if (!firstLoad) { var hd = $('#main h2'); if (hd) { hd.focus({ preventScroll: true }); } }
@@ -3799,9 +3903,10 @@
         paintCheer(id, 'That cheer did not go through. Try again.');
       }).then(function () { T.cheering = ''; });
     },
+    'cfg-retry': function () { location.reload(); },
     'sup-retry': function () { S.st = 'idle'; paintSup(); loadPublic(true); var h = $('#main h2'); if (h) { h.focus(); } },
-    'sup-more-up': function () { T.more = { k: 'feed', n: S.ups.length }; S.nUp = Math.min(45, S.nUp + 10); loadPublic(true); say('Loading earlier updates.'); },
-    'sup-more-cm': function () { T.more = { k: 'cms', n: S.cms.length }; S.nCm = Math.min(45, S.nCm + 15); loadPublic(true); say('Loading more comments.'); },
+    'sup-more-up': function () { T.more = route.name === 'supporters' ? { k: 'feed', n: S.ups.length } : null; S.nUp += 10; loadPublic(true); say('Loading earlier updates.'); },
+    'sup-more-cm': function () { T.more = route.name === 'supporters' ? { k: 'cms', n: S.cms.length } : null; S.nCm += 15; loadPublic(true); say('Loading more comments.'); },
     'ph-remove': function () { if (T.pick) { T.pick.data = ''; T.pick.alt = ''; T.pick.changed = true; toolHint('Photo removed.'); paintPhotoBox('.filebtn input'); } },
     'clear-dev': function () {
       signOut(); wipeLocal();
@@ -3809,27 +3914,18 @@
       refresh(); focusKey('act=clear-ask');
     },
     'clear-all': function () {
+      /* Fetch the synced copy first, so that what another device has added since is cleared too.
+         If it cannot be reached, nothing is cleared: "everywhere" could not be kept as a promise. */
       if (T.clearing) { return; }
-      T.clearing = true;
-      syncNow().then(function (ok) {
-        T.clearing = false;
-        if (ok) { A['clear-all-go'](); return; }
-        flash('settings:data', 'Could not reach your synced copy just now, so nothing has been cleared. Try again in a moment.', 'warn');
-        refresh(); settle(); focusKey('act=clear-all');
-      });
-    },
-    'clear-all-go': function () {
-      var old = state;
-      old.diary.concat(old.updates).forEach(function (e) { dropPhoto(e.photo); });
-      if (old.ui.draft.photo) { photoDel(old.ui.draft.photo); }
-      state = fresh();
-      /* Keep the record of what is on the supporter page, so the next sync knows what to take down */
-      state.pub = old.pub; state.stamps = old.stamps;
-      T.drafts = {}; T.testDrafts = {}; T.confirm = null;
-      save();
-      flash('settings:data', 'Everything is cleared, here and in your synced copy. The supporter page will empty in a few seconds.');
+      T.clearing = true; T.confirm = null;
+      flash('settings:data', 'Checking your synced copy first...');
       refresh(); focusKey('act=clear-ask');
-      syncSoon(300);
+      (syncing && syncP ? syncP.then(nothing, nothing).then(syncNow) : syncNow()).then(function (ok) {
+        T.clearing = false;
+        if (ok && isOwner() && !tool) { clearEverywhere(); return; }
+        flash('settings:data', 'Your synced copy could not be reached, so nothing has been cleared. Try again when you are online, or clear this device only.', 'warn');
+        if (!tool) { refresh(); settle(); }
+      });
     },
     'feel-photo': function () { openPhoto(); },
     'feel-share': function () { state.ui.draft.shared = !state.ui.draft.shared; save(); paintRegion('feel'); },
@@ -4122,6 +4218,33 @@
       if (isOwner() && Date.now() - meta.at > 60000) { syncSoon(1500); }
       if (route.name === 'supporters' || (route.name === 'today' && isOwner())) { loadPublic(); }
     }
+  });
+
+  /* The app open twice on this device: two tabs, or the installed app and a browser tab. When the other one saves,
+     this one takes its copy, so that an older copy held here is never saved over it. */
+  var behind = false, behindLog = false, behindT = null;
+  function catchUp() {
+    clearTimeout(behindT);
+    if (!behind) { return; }
+    if (tool || typing() || syncing) { behindT = setTimeout(catchUp, 1500); return; }
+    var a = lsGet(AUTHKEY), m = lsGet(SYNCKEY), was = mine(), log = behindLog;
+    behind = false; behindLog = false;
+    a = a && typeof a === 'object' && typeof a.refresh === 'string' && typeof a.uid === 'string' ? a : null;
+    if (!a || !auth || a.uid !== auth.uid || (a.owner === true) !== (auth.owner === true)) { syncGen++; clearTimeout(syncTimer); auth = a; SY.st = 'idle'; SY.err = ''; log = true; if (!a) { S.hidden = []; } }
+    else { auth.refresh = a.refresh; }
+    if (!m || typeof m !== 'object') { m = {}; }
+    meta = { base: typeof m.base === 'number' ? m.base : null, dirty: m.dirty === true, at: +m.at || 0, up: Array.isArray(m.up) ? m.up.filter(isPid) : [], gone: Array.isArray(m.gone) ? m.gone.filter(isPid) : [] };
+    if (!log) { return; }
+    state = load(); lastParts = explode(state);
+    T.drafts = {}; T.testDrafts = {}; T.confirm = null;
+    if (mine() !== was) { navigate(); } else { refresh(); }
+    if (isOwner() && meta.dirty) { syncSoon(); }
+  }
+  window.addEventListener('storage', function (e) {
+    if (e.key !== null && e.key !== KEY && e.key !== AUTHKEY && e.key !== SYNCKEY) { return; }
+    /* A sync under way here is working from the older copy, so it stops and starts again */
+    if (e.key === KEY || e.key === null) { behindLog = true; syncGen++; wipes++; }
+    behind = true; catchUp();
   });
 
   /* ================= Start ================= */
