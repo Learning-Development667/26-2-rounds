@@ -8,10 +8,10 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.5.0';
+  var VERSION = '0.6.0';
   var P = window.PLAN;
   var KEY = 'rounds262';
-  var SCHEMA = 5;
+  var SCHEMA = 6;
 
   /* ================= Helpers ================= */
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -76,7 +76,8 @@
       pub: {},      /* what is on the supporter page now, so only changes are sent */
       stamps: {},   /* when each part of the log last changed, for merging two devices */
       safety: [],  /* sessions stopped from the safety card. Always private. */
-      ui: { region: 'session', view: 'diary', histN: 14, focus: null, focusOn: null, pretend: null, draft: { feeling: null, energy: null, text: '', shared: false, photo: null, alt: '' } }
+      weights: {}, /* weekly weight in kg, by date. Always private. */
+      ui: { region: 'session', view: 'diary', histN: 14, focus: null, focusOn: null, pretend: null, cele: null, draft: { feeling: null, energy: null, text: '', shared: false, photo: null, alt: '' } }
     };
   }
   function migrate(s) {
@@ -121,6 +122,12 @@
       return { id: /^s\d+$/.test(e.id) ? e.id : 's' + i + '0' + Date.now(), date: e.date, time: /^\d\d:\d\d$/.test(e.time) ? e.time : '00:00', iso: isIso(e.iso) ? e.iso : null, what: typeof e.what === 'string' ? e.what.slice(0, 80) : '', why: stopWord(e.why) ? e.why : '', note: typeof e.note === 'string' ? e.note.slice(0, 600) : '' };
     });
     s.ui.pretend = isIso(s.ui.pretend) ? s.ui.pretend : null;
+    /* Milestones already celebrated on this device, and the longest push so far */
+    var ce = s.ui.cele;
+    s.ui.cele = obj(ce) && obj(ce.seen) ? { seen: Object.keys(ce.seen).filter(function (k) { return /^[a-z0-9:]{1,24}$/.test(k); }).reduce(function (o, k) { o[k] = 1; return o; }, {}), best: Math.max(0, numOr(ce.best, 0)) } : null;
+    var wt = obj(s.weights) ? s.weights : {};
+    s.weights = {};
+    Object.keys(wt).sort().forEach(function (k) { var v = numOr(wt[k], NaN); if (isIso(k) && v >= 30 && v <= 250) { s.weights[k] = Math.round(v * 10) / 10; } });
     s.ui.focus = isIso(s.ui.focus) ? s.ui.focus : null;
     s.ui.region = ['session', 'feel', 'progress', 'supporters'].indexOf(s.ui.region) >= 0 ? s.ui.region : 'session';
     s.ui.view = s.ui.view === 'history' ? 'history' : 'diary';
@@ -207,6 +214,9 @@
      supporter's phone that once opened it may still hold them. On a device that is not signed in and has
      nothing else of Mark's, those lists are the old starting values: take them off, and save straight away
      without noting a change, so the phone stays a supporter's. Mark's own devices keep theirs. */
+  /* A fingerprint of the starting dates that versions before 0.5.0 came with, so the dates themselves are not in this file */
+  var OLD_DATES = '6f5a89c5';
+  function fnv(str) { var h = 0x811c9dc5, i; for (i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return ('0000000' + h.toString(16)).slice(-8); }
   function unseed(s, old) {
     var signed = false;
     try { signed = !!localStorage.getItem(KEY + '.auth'); } catch (e) { signed = false; }
@@ -214,11 +224,12 @@
     var b = migrate(fresh()), same = function (a, d) { return JSON.stringify(a) === JSON.stringify(d); };
     /* Anything at all in the saved copy, even something this version could not read, means it is Mark's */
     var some = function (x) { return x && typeof x === 'object' && Object.keys(x).length > 0; };
-    if (['sessions', 'tests', 'diary', 'updates', 'safety', 'stamps'].some(function (k) { return some(old[k]); })) { return s; }
+    if (['sessions', 'tests', 'diary', 'updates', 'safety', 'stamps', 'weights'].some(function (k) { return some(old[k]); })) { return s; }
     var only = !Object.keys(s.sessions).length && !Object.keys(s.tests).length && !s.diary.length && !s.updates.length && !s.safety.length &&
       !Object.keys(s.stamps).length && same(s.settings, b.settings) &&
       Object.keys(b.plan).every(function (k) { return k === 'chemo' || k === 'away' || same(s.plan[k], b.plan[k]); });
-    if (!only) { return s; }
+    /* Only the exact list the old versions came with is taken off. Any date Mark added or moved stays. */
+    if (!only || fnv(s.plan.chemo.slice().sort().join(',') + '|' + s.plan.away.map(function (r) { return r.from + '/' + r.to; }).sort().join(',')) !== OLD_DATES) { return s; }
     s.plan.chemo = []; s.plan.away = [];
     try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { /* it will be cleared next time */ }
     return s;
@@ -247,7 +258,7 @@
   function hasContent() {
     var b = blankLog();
     function differs(a, d) { return Object.keys(d).some(function (k) { return JSON.stringify(a[k]) !== JSON.stringify(d[k]); }); }
-    return Object.keys(state.sessions).length > 0 || Object.keys(state.tests).length > 0 || state.diary.length > 0 || state.updates.length > 0 || state.safety.length > 0 ||
+    return Object.keys(state.sessions).length > 0 || Object.keys(state.tests).length > 0 || state.diary.length > 0 || state.updates.length > 0 || state.safety.length > 0 || Object.keys(state.weights).length > 0 ||
       Object.keys(state.stamps).length > 0 || differs(state.settings, b.settings) || differs(state.plan, b.plan);
   }
 
@@ -281,6 +292,8 @@
     chevD: '<path d="M5 9l7 7 7-7"/>',
     heart: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.500-7 10-7 10z"/>',
     chart: '<path d="M5 20V11M11 20V5M17 20v-7M21 20H3"/>',
+    scale: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 10a4 4 0 0 1 8 0M12 10l2-2"/>',
+    download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
     smile: '<circle cx="12" cy="12" r="9"/><path d="M9 9.500v.5M15 9.500v.5M8.500 14.500c2 2 5 2 7 0"/>',
     timer: '<circle cx="12" cy="13" r="8"/><path d="M12 13V9M9.500 2h5"/>',
     del: '<path d="M9 5h11v14H9l-6-7zM12.500 9.500l5 5M17.500 9.500l-5 5"/>',
@@ -746,19 +759,27 @@
     });
     return out.join('\n') + '\n';
   }
-  function deliverFile(name, text, done) {
+  function deliverFile(name, text, done, type) {
     var file = null;
-    try { file = new File([text], name, { type: 'text/plain' }); } catch (e) { file = null; }
+    type = type || 'text/plain';
+    try { file = new File([text], name, { type: type }); } catch (e) { file = null; }
     if (file && navigator.canShare && navigator.canShare({ files: [file] }) && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
-      navigator.share({ files: [file], title: name }).then(function () { done(true); }).catch(function (err) { done(err && err.name === 'AbortError' ? null : false); });
+      navigator.share({ files: [file], title: name }).then(function () { done(true); }).catch(function (err) {
+        if (err && err.name === 'AbortError') { done(null); return; }
+        /* Sharing was refused, for example because getting the file ready took a moment: download it instead */
+        plain();
+      });
       return;
     }
+    plain();
+    function plain() {
     try {
-      var url = URL.createObjectURL(new Blob([text], { type: 'text/plain' })), a = document.createElement('a');
+      var url = URL.createObjectURL(new Blob([text], { type: type })), a = document.createElement('a');
       a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
       done(true);
     } catch (e2) { done(false); }
+    }
   }
 
   /* ================= Small UI services ================= */
@@ -1048,7 +1069,8 @@
       onOk: function () {
         var v = parseFloat(s);
         if (!s || isNaN(v)) { bad('Type a number, or press X to leave it.'); return false; }
-        o.onOk(v);
+        if (o.min != null && v < o.min) { bad(o.minWhy || 'That looks too low. Check the number.'); return false; }
+        if (o.onOk(v) === false) { return false; }
       }
     });
   }
@@ -1783,7 +1805,7 @@
     if (!host) { return; }
     var key = host.contains(document.activeElement) ? keyOf(document.activeElement) : null;
     host.innerHTML = id === 'session' ? regionSession() : id === 'feel' ? regionFeel() : id === 'progress' ? regionProgress() : regionSupporters();
-    stagger(host); countUp(host); fillRings(host); watchLasers(); fillPhotos(host);
+    stagger(host); countUp(host); fillRings(host); watchLasers(); fillPhotos(host); drawCharts();
     if (key) { focusKey(key, host); }
   }
   function paintSlices() {
@@ -1945,6 +1967,7 @@
 
   function regionProgress() {
     var t = today(), wc = weekCounts(t), total = totalDone(), togo = diffDays(P.race, t), h = '';
+    if (T.msg && T.msg.r === 'progress') { h += mnote(T.msg.kind || 'ok', esc(T.msg.text), T.msg.icon || 'lock'); }
     h += laser(
       (togo > 0 ? '<span class="big" data-count="' + togo + '" data-ck="togo">' + togo + '</span><span><strong>' + (togo === 1 ? 'day' : 'days') + ' to race day</strong></span>'
         : togo === 0 ? '<span class="big">Today</span><span><strong>Race day</strong></span>'
@@ -1965,7 +1988,10 @@
     if (sr.length) {
       h += '<div><h4 class="sub-h">Starting weights</h4>' + startTable(sr) + '</div>';
     }
-    h += '<p class="muted">Charts for arms, tests and long pushes will appear here as you log.</p>';
+    var ws = weightSeries(), lw = ws[ws.length - 1];
+    h += fuelNote();
+    h += '<div class="rows"><button class="row" data-act="wt-log">' + ic('scale', 20) + '<span class="rl">Weight<small>' + (lw ? 'Last: ' + num(lw.kg) + ' kg, ' + esc(fmtDay(lw.d)) + '. Private.' : 'Weigh in once a week. Private, never shared.') + '</small></span><span class="rv empty">Log</span></button>' +
+      '<a class="row" href="#/progress" style="text-decoration:none">' + ic('chart', 20) + '<span class="rl">Charts<small>Arms, tests, long pushes and weight, each with a table</small></span><span class="rv empty">Open</span></a></div>';
     return h;
   }
   function startTable(sr) {
@@ -2306,6 +2332,7 @@
             : '<button class="link-btn small" data-act="safe-ask" data-id="' + esc(e.id) + '" aria-label="Delete the entry for ' + esc(fmtDay(e.date)) + ', ' + esc(e.time) + '">Delete</button>') + '</li>';
       }).join('') + '</ul>' : '<p class="muted">Sessions you stop from the "Something\'s not right" card will appear here.</p>') + '</div></div>';
     h += syncCard();
+    h += exportCard();
     var synced = isOwner();
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Your data</h3><p class="muted small">' + (synced ? 'Saved on this device and copied to your own private space in Firebase. Supporters only see what you choose to share.' : 'Everything is saved on this device only.') + '</p>' + sm('data') +
       (T.confirm === 'clear' ? '<div class="note warn"><div class="grow" role="group" aria-labelledby="cf-l"><span id="cf-l">Clear every session, test and diary entry' + (synced ? '' : ' on this device') + '? This cannot be undone.</span>' +
@@ -2760,6 +2787,7 @@
     Object.keys(s.tests).forEach(function (k) { p['t/' + k] = JSON.stringify(s.tests[k]); });
     s.diary.forEach(function (e) { p['d/' + e.id] = JSON.stringify(e); });
     s.updates.forEach(function (u) { p['u/' + u.id] = JSON.stringify(u); });
+    Object.keys(s.weights).forEach(function (k) { p['w/' + k] = JSON.stringify(s.weights[k]); });
     return p;
   }
   function implode(p) {
@@ -2777,6 +2805,7 @@
       else if (a === 't') { s.tests[b] = v; }
       else if (a === 'd' && v && typeof v === 'object') { s.diary.push(v); }
       else if (a === 'u' && v && typeof v === 'object') { s.updates.push(v); }
+      else if (a === 'w' && isIso(b) && typeof v === 'number') { s.weights[b] = v; }
     });
     s.diary.sort(byId); s.updates.sort(byId);
     return s;
@@ -2842,11 +2871,12 @@
   function syncable(s) {
     var set = {};
     Object.keys(s.settings).forEach(function (k) { if (k !== 'helpline') { set[k] = s.settings[k]; } });
-    return { v: SCHEMA, settings: set, plan: s.plan, sessions: s.sessions, tests: s.tests, diary: s.diary, updates: s.updates, safety: s.safety, pub: s.pub, stamps: s.stamps };
+    return { v: SCHEMA, settings: set, plan: s.plan, sessions: s.sessions, tests: s.tests, diary: s.diary, updates: s.updates, safety: s.safety, weights: s.weights, pub: s.pub, stamps: s.stamps };
   }
   /* Swap in a merged copy of the log without counting it as a change made here */
   function applyState(next) {
     state = next;
+    celebrate(true);
     lastParts = explode(state);
     try { localStorage.setItem(KEY, JSON.stringify(state)); storageOk = true; } catch (e) { storageOk = false; }
     T.drafts = {}; T.testDrafts = {};
@@ -3209,18 +3239,18 @@
     h += '<div><h4 class="sub-h">Long pushes</h4>';
     if (!sum.long.length) { h += '<p class="muted">Mark\'s long pushes in the chair will show here, week by week.</p>'; }
     else {
-      h += '<ul class="bars">' + sum.long.map(function (x) {
+      h += chartBox('sp-long', 'Bar chart of Mark\'s long push minutes by week, against the plan. ' + longSay(sum.long), longCfg(sum.long), '<ul class="bars">' + sum.long.map(function (x) {
         var pct = x.plan ? clamp(Math.round(x.done / x.plan * 100), 0, 100) : 0;
         return '<li><span class="b-l">Week of ' + esc(dayMonth(x.d)) + '</span><span class="b-t" aria-hidden="true"><span class="b-f" style="width:' + pct + '%"></span></span><span class="b-v">' +
           (x.done ? x.done + ' of ' + x.plan + ' minutes' : x.plan + ' minutes planned') + '</span></li>';
-      }).join('') + '</ul>';
+      }).join('') + '</ul>');
     }
     h += '</div><div><h4 class="sub-h">Building the buildings</h4>';
     if (!sum.arms.length) { h += '<p class="muted">Mark\'s upper arm measurements will show here after his first test.</p>'; }
     else {
       var a0 = sum.arms[0];
       var diff = function (now, then) { var d = +(now - then).toFixed(1); return d > 0 ? 'up ' + num(d) + ' cm' : d < 0 ? 'down ' + num(-d) + ' cm' : 'no change'; };
-      h += '<p class="muted small">Upper arm size at each test.</p><ul class="bars arms">' + sum.arms.map(function (a, i) {
+      h += '<p class="muted small">Upper arm size at each test.</p>' + chartBox('sp-arms', 'Line chart of Mark\'s upper arm size at each test. ' + armsSay(sum.arms), armsCfg(sum.arms), '<ul class="bars arms">' + sum.arms.map(function (a, i) {
         var bits = [];
         if (a.l != null) { bits.push('Left ' + num(a.l) + ' cm'); }
         if (a.r != null) { bits.push((bits.length ? 'right ' : 'Right ') + num(a.r) + ' cm'); }
@@ -3228,7 +3258,7 @@
         if (i > 0 && a.l != null && a0.l != null) { since.push('left ' + diff(a.l, a0.l)); }
         if (i > 0 && a.r != null && a0.r != null) { since.push('right ' + diff(a.r, a0.r)); }
         return '<li><span class="b-l">' + esc(a.n) + '<small>' + esc(fmtDay(a.d)) + '</small></span><span class="b-v">' + esc(bits.join(', ')) + (since.length ? '<small>Since the start: ' + esc(since.join(', ')) + '</small>' : '') + '</span></li>';
-      }).join('') + '</ul>';
+      }).join('') + '</ul>');
     }
     return h + '</div>';
   }
@@ -3281,7 +3311,7 @@
       stagger(host); countUp(host); fillRings(host);
       if (key) { focusKey(key, host); }
     });
-    watchLasers(); watchPhotos();
+    watchLasers(); watchPhotos(); drawCharts();
   }
   var phIO = null;
   function watchPhotos() {
@@ -3598,6 +3628,7 @@
     if (parts[0] === 'test' && testDef(parts[1])) { return { name: 'test', id: parts[1] }; }
     if (parts[0] === 'settings') { return { name: 'settings' }; }
     if (parts[0] === 'plan') { return { name: 'plan' }; }
+    if (parts[0] === 'progress') { return { name: 'progress' }; }
     if (parts[0] === 'supporters') { return { name: 'supporters' }; }
     return { name: 'today' };
   }
@@ -3616,8 +3647,10 @@
   }
   function renderInner(m, animate) {
     var h, title = '26.2 Rounds';
+    dropCharts(true);
     if (route.name === 'session') { h = viewSession(route.iso); title = specFor(logFor(route.iso).kind).title + ' · 26.2 Rounds'; }
     else if (route.name === 'plan') { h = viewPlan(); title = 'Change the plan · 26.2 Rounds'; }
+    else if (route.name === 'progress') { h = viewProgress(); title = 'Progress · 26.2 Rounds'; }
     else if (route.name === 'test') { h = viewTest(route.id); title = testDef(route.id).name + ' · 26.2 Rounds'; }
     else if (route.name === 'settings') { h = viewSettings(); title = 'Settings · 26.2 Rounds'; }
     else if (route.name === 'supporters') { h = viewSupporters(); title = 'Supporters · 26.2 Rounds'; }
@@ -3627,6 +3660,7 @@
     document.title = title;
     if (route.name === 'today') { afterToday(); if (isOwner()) { loadPublic(); } }
     else { stagger(m); countUp(m); fillRings(m); if (route.name === 'supporters') { watchLasers(); watchPhotos(); loadPublic(); } }
+    drawCharts();
   }
   function refresh() {
     var key = keyOf(document.activeElement), y = window.scrollY;
@@ -3637,6 +3671,8 @@
   var firstLoad = true;
   function navigate() {
     var wanted = location.hash;
+    if (!state.ui.cele && mine()) { celebrate(true); }
+    else if (state.ui.cele && today() === P.race && !state.ui.cele.seen.race && mine()) { celebrate(); }
     route = parseHash();
     laserT = Date.now();
     if (route.name === 'today' && wanted && wanted !== '#/' && wanted !== '#') {
@@ -3655,7 +3691,7 @@
     T.drafts = {};
     T.confirm = null; T.openEx = null; T.dayOpen = false; T.reason = ''; T.offerOpen = false; T.pastOpen = false;
     if (T.msg && T.msg.keep && route.name === 'settings') { T.msg.keep = false; }
-    else if (T.msg && !T.msg.keep && !(route.name === 'today' && (T.msg.r === 'session' || T.msg.r === 'feel'))) { T.msg = null; }
+    else if (T.msg && !T.msg.keep && !(route.name === 'today' && (T.msg.r === 'session' || T.msg.r === 'feel' || T.msg.r === 'progress'))) { T.msg = null; }
     render(true);
     window.scrollTo(0, 0);
     if (!firstLoad) { var hd = $('#main h2'); if (hd) { hd.focus({ preventScroll: true }); } }
@@ -3663,6 +3699,343 @@
     if (T.msg) { settle(); }
   }
   function go(hash) { if (location.hash === hash) { navigate(); } else { location.hash = hash; } }
+
+
+  /* ================= Stage 4: weight, charts, milestones, export ================= */
+
+  /* ----- Weight: weekly weigh-ins, plus the weight from each test. Always private. ----- */
+  function weightSeries() {
+    var m = {};
+    P.tests.forEach(function (t) { var r = state.tests[t.id]; if (r && r.saved && r.weight != null && isIso(r.date)) { m[r.date] = { d: r.date, kg: +r.weight, src: t.name }; } });
+    Object.keys(state.weights).forEach(function (k) { m[k] = { d: k, kg: state.weights[k], src: '' }; });
+    return Object.keys(m).sort().map(function (k) { return m[k]; });
+  }
+  /* Section 6.6: a drop of 1 kg or more within two weeks of the latest weigh-in. Facts only. */
+  function fuelDrop() {
+    var w = weightSeries(), L = w[w.length - 1], hi = null;
+    if (!L || diffDays(today(), L.d) > 14 || L.d > today()) { return null; }
+    w.forEach(function (x) { if (x.d < L.d && x.d >= addDays(L.d, -14) && (!hi || x.kg > hi.kg)) { hi = x; } });
+    var drop = hi ? Math.round((hi.kg - L.kg) * 10) / 10 : 0;
+    return drop >= 1 ? { drop: drop, from: hi, to: L } : null;
+  }
+  function fuelNote() {
+    var f = fuelDrop();
+    return f ? note('warn', '<strong>Down ' + num(f.drop) + ' kg since ' + esc(fmtDay(f.from.d)) + '.</strong> Add a 300 to 500 kcal snack a day. Tell your dietitian if it keeps dropping.', 'drop') : '';
+  }
+
+  /* ----- Charts: Chart.js from its CDN, loaded only when a chart is on screen. Every chart has a table. ----- */
+  var CHART_SRC = 'https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js';
+  var CHART_SRI = 'sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE';
+  var CH = {}, charts = {}, chartP = null, chartFail = false;
+  T.tables = {};
+  function loadChartJs() {
+    if (window.Chart) { return Promise.resolve(window.Chart); }
+    if (chartP) { return chartP; }
+    chartP = new Promise(function (res, rej) {
+      var el = document.createElement('script'), wait = setTimeout(function () { rej(new Error('slow')); }, 12000);
+      el.src = CHART_SRC; el.integrity = CHART_SRI; el.crossOrigin = 'anonymous'; el.referrerPolicy = 'no-referrer';
+      el.onload = function () { clearTimeout(wait); if (window.Chart) { res(window.Chart); } else { rej(new Error('no chart')); } };
+      el.onerror = function () { clearTimeout(wait); rej(new Error('failed')); };
+      document.head.appendChild(el);
+    });
+    /* Try again next time a chart is opened */
+    chartP.catch(function () { chartP = null; });
+    return chartP;
+  }
+  function dropCharts(all) {
+    Object.keys(charts).forEach(function (k) { var c = charts[k]; if (all || !c.canvas || !c.canvas.isConnected) { c.destroy(); delete charts[k]; } });
+  }
+  function chartTheme(C) {
+    if (C.__rounds) { return; }
+    C.__rounds = true;
+    C.defaults.font.family = "Inter, system-ui, -apple-system, 'Segoe UI', sans-serif";
+    C.defaults.font.size = 14;
+    C.defaults.color = '#1F1A2B';
+    C.defaults.borderColor = '#E2D8EE';
+    C.defaults.maintainAspectRatio = false;
+    C.defaults.plugins.legend.position = 'bottom';
+    C.defaults.plugins.legend.labels.usePointStyle = true;
+    C.defaults.plugins.legend.labels.padding = 16;
+  }
+  function drawCharts() {
+    dropCharts(false);
+    if (!$$('canvas[data-chart]').length) { return; }
+    loadChartJs().then(function (C) {
+      chartTheme(C);
+      chartFail = false;
+      $$('canvas[data-chart]').forEach(function (cv) {
+        var id = cv.dataset.chart, cfg;
+        if (charts[id] && charts[id].canvas === cv) { return; }
+        if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+        try { cfg = CH[id] && CH[id](); } catch (e) { cfg = null; }
+        if (!cfg) { return; }
+        cfg.options = cfg.options || {};
+        cfg.options.animation = reduced() ? false : { duration: 700 };
+        charts[id] = new C(cv, cfg);
+      });
+    }, function () {
+      chartFail = true;
+      $$('canvas[data-chart]').forEach(function (cv) { noChart(cv.dataset.chart); });
+    });
+  }
+  /* No chart today (offline, or the CDN did not answer): the table takes its place */
+  function noChart(id) {
+    var w = $('#cw-' + id), b = $('[data-act="ch-table"][data-c="' + id + '"]'), box = $('#tb-' + id);
+    if (w) { w.outerHTML = '<p class="muted small" id="cw-' + id + '">The chart could not load just now, so here are the numbers.</p>'; }
+    if (b) { b.remove(); }
+    if (box) { box.hidden = false; }
+  }
+  function chartBox(id, label, make, table) {
+    CH[id] = make;
+    var open = !!T.tables[id];
+    if (chartFail && !window.Chart) {
+      return '<div class="chart"><p class="muted small" id="cw-' + id + '">The chart could not load just now, so here are the numbers.</p><div id="tb-' + id + '" class="ch-tb">' + table + '</div></div>';
+    }
+    return '<div class="chart"><div class="ch-wrap" id="cw-' + id + '"><canvas data-chart="' + id + '" role="img" aria-label="' + esc(label) + '"></canvas></div>' +
+      '<button class="btn ghost slim" data-act="ch-table" data-c="' + id + '" aria-expanded="' + open + '" aria-controls="tb-' + id + '">' + (open ? 'Hide the table' : 'Show as table') + '</button>' +
+      '<div id="tb-' + id + '" class="ch-tb"' + (open ? '' : ' hidden') + '>' + table + '</div></div>';
+  }
+  /* A plain table. The wrapper scrolls sideways on a narrow screen, so it can take the keyboard focus. */
+  function tbl(caption, heads, rows) {
+    return '<div class="tbl-wrap" tabindex="0" role="region" aria-label="' + esc(caption) + '"><table class="tbl"><caption>' + esc(caption) + '</caption><thead><tr>' +
+      heads.map(function (x) { return '<th scope="col">' + esc(x) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      rows.map(function (r) { return '<tr>' + r.map(function (c, i) { var v = c && c.html != null ? c.html : esc(c == null ? '' : String(c)); return i === 0 ? '<th scope="row">' + v + '</th>' : '<td>' + v + '</td>'; }).join('') + '</tr>'; }).join('') +
+      '</tbody></table></div>';
+  }
+  var INK = '#1F1A2B', PCUK = '#7100FE', PURP = '#5B2A86', AMBER = '#8A5A00', MUTED = '#5A5068', GREEN = '#1E6B3F';
+  function axes(yTitle, extra) {
+    var y = { beginAtZero: false, grace: '8%', title: { display: true, text: yTitle, color: MUTED }, ticks: { color: INK } };
+    Object.keys(extra || {}).forEach(function (k) { y[k] = extra[k]; });
+    return { x: { ticks: { color: INK, maxRotation: 0, autoSkip: true, autoSkipPadding: 12 }, grid: { display: false } }, y: y };
+  }
+  function cm(v) { return v == null ? 'not measured' : num(v) + ' cm'; }
+
+  /* Building the buildings: list is [{ n: test name, d: date, l: left cm, r: right cm }] */
+  function armsCfg(list) {
+    return function () {
+      return { type: 'line', data: { labels: list.map(function (a) { return a.n; }), datasets: [
+        { label: 'Left arm', data: list.map(function (a) { return a.l; }), borderColor: PCUK, backgroundColor: PCUK, pointStyle: 'circle', pointRadius: 6, borderWidth: 3, spanGaps: true },
+        { label: 'Right arm', data: list.map(function (a) { return a.r; }), borderColor: AMBER, backgroundColor: AMBER, pointStyle: 'triangle', pointRadius: 7, borderWidth: 3, borderDash: [7, 5], spanGaps: true }
+      ] }, options: { scales: axes('cm') } };
+    };
+  }
+  function armsSay(list) { var a = list[list.length - 1]; return a ? 'Latest, ' + a.n + ': left ' + cm(a.l) + ', right ' + cm(a.r) + '.' : ''; }
+  function myArms() {
+    return P.tests.filter(function (t) { var r = state.tests[t.id]; return r && r.saved && (r.armL != null || r.armR != null); }).map(function (t) {
+      var r = state.tests[t.id]; return { n: t.name, d: r.date, l: r.armL != null ? r.armL : null, r: r.armR != null ? r.armR : null };
+    });
+  }
+  /* Long pushes: list is [{ d: Monday, plan: minutes, done: minutes or null }] */
+  function longCfg(list) {
+    return function () {
+      return { type: 'bar', data: { labels: list.map(function (x) { return dayMonth(x.d); }), datasets: [
+        { type: 'bar', label: 'Pushed', data: list.map(function (x) { return x.done; }), backgroundColor: PCUK, borderRadius: 6, maxBarThickness: 34, order: 2 },
+        { type: 'line', label: 'Planned', data: list.map(function (x) { return x.plan; }), borderColor: PURP, backgroundColor: PURP, borderDash: [6, 5], borderWidth: 2.5, pointStyle: 'rectRot', pointRadius: 5, stepped: 'middle', order: 1 }
+      ] }, options: { scales: axes('minutes', { beginAtZero: true }) } };
+    };
+  }
+  function longSay(list) {
+    var plan = 0, done = 0;
+    list.forEach(function (x) { if (x.done != null) { plan += x.plan; done += x.done || 0; } });
+    return list.length ? 'So far ' + done + ' of ' + plan + ' planned minutes pushed.' : '';
+  }
+  function myLong() {
+    var out = [], c, now = today(), last = calWeekOf(P.race);
+    for (c = 0; c <= last; c++) {
+      var W = P.weeks[planWeekFor(c)], mon = weekStart(c), secs = 0, i, L;
+      if (!W || !W.long) { continue; }
+      for (i = 0; i < 7; i++) {
+        L = state.sessions[addDays(mon, i)];
+        if (L && L.kind === 'long' && L.status === 'done' && L.push && L.push.secs && addDays(mon, i) <= now) { secs += L.push.secs; }
+      }
+      out.push({ d: mon, plan: W.long, done: mon <= now ? Math.round(secs / 60) : null });
+    }
+    return out;
+  }
+  /* Tests: each result as a share of the Start Line result, so different units sit on one chart */
+  var TEST_COLS = [MUTED, PCUK, AMBER];
+  function testsCfg(saved, items) {
+    return function () {
+      var base = state.tests.start;
+      return { type: 'bar', data: { labels: items.map(function (f) { return f.label; }), datasets: saved.map(function (t, i) {
+        var r = state.tests[t.id];
+        return { label: t.name, backgroundColor: TEST_COLS[i % 3], borderRadius: 4, maxBarThickness: 22, data: items.map(function (f) { return r[f.id] != null && base[f.id] ? Math.round(r[f.id] / base[f.id] * 100) : null; }) };
+      }) }, options: { indexAxis: 'y', scales: { x: { beginAtZero: true, title: { display: true, text: 'Start Line = 100', color: MUTED }, ticks: { color: INK } }, y: { ticks: { color: INK, autoSkip: false, callback: function (v) { var l = this.getLabelForValue(v); return this.chart.width < 520 && l.length > 13 ? l.slice(0, 12).trim() + '\u2026' : l; } } } } } };
+    };
+  }
+  /* Weight, with the 88 to 90 kg band shaded behind the line */
+  var BAND = { id: 'band', beforeDatasetsDraw: function (c) {
+    var y = c.scales.y, a = c.chartArea, x = c.ctx, top = Math.max(a.top, y.getPixelForValue(90)), bot = Math.min(a.bottom, y.getPixelForValue(88));
+    if (!(bot > top)) { return; }
+    x.save();
+    x.fillStyle = 'rgba(30, 107, 63, 0.13)'; x.fillRect(a.left, top, a.right - a.left, bot - top);
+    x.strokeStyle = GREEN; x.lineWidth = 1.5; x.setLineDash([5, 4]);
+    [top, bot].forEach(function (yy) { x.beginPath(); x.moveTo(a.left, yy); x.lineTo(a.right, yy); x.stroke(); });
+    x.restore();
+  } };
+  function weightCfg(w) {
+    return function () {
+      return { type: 'line', plugins: [BAND], data: { labels: w.map(function (x) { return fmtDay(x.d); }), datasets: [
+        { label: 'Weight (kg)', data: w.map(function (x) { return x.kg; }), borderColor: PURP, backgroundColor: PURP, pointRadius: 5, borderWidth: 3, tension: 0.2 }
+      ] }, options: { plugins: { legend: { display: false } }, scales: axes('kg', { suggestedMin: 86, suggestedMax: 92 }) } };
+    };
+  }
+
+  function viewProgress() {
+    var h = screenHead('Progress', 'Charts of your training. Each one has a table too.') + '<div class="cards">';
+    function card(title, body, tag) { return '<div class="card"><div class="card-pad"><h3 class="sub-h">' + esc(title) + '</h3>' + (tag || '') + body + '</div></div>'; }
+    /* Building the buildings */
+    var arms = myArms();
+    h += card('Building the buildings', arms.length ? '<p class="muted small">Upper arm size at each test.</p>' + chartBox('arms', 'Line chart of upper arm size at each test. ' + armsSay(arms), armsCfg(arms),
+      tbl('Upper arm size at each test', ['Test', 'Date', 'Left', 'Right'], arms.map(function (a) { return [a.n, fmtDay(a.d), cm(a.l), cm(a.r)]; })))
+      : '<p class="muted">Your upper arm sizes will show here after your first test.</p>');
+    /* Tests over time */
+    var saved = P.tests.filter(function (t) { return testSaved(t.id); }), items = P.testItems.filter(function (f) { return !f.scale; });
+    var rows = items.concat(P.testBody.filter(function (f) { return f.id === 'rhr'; })).concat(P.testItems.filter(function (f) { return f.scale; })).map(function (f) {
+      return [f.label].concat(saved.map(function (t) { var v = state.tests[t.id][f.id]; return v == null ? 'Not done' : num(v) + (f.unit ? ' ' + f.unit : ' out of 10'); }));
+    });
+    var tTable = saved.length ? tbl('Test results', ['Measure'].concat(saved.map(function (t) { return t.name + ', ' + fmtDay(state.tests[t.id].date); })), rows) : '';
+    var canChart = saved.length >= 2 && testSaved('start');
+    h += card('Tests over time', !saved.length ? '<p class="muted">Your Start Line test and retest results will show here.</p>'
+      : canChart ? '<p class="muted small">Each result as a share of your Start Line result. 100 is where you started.</p>' + chartBox('tests', 'Bar chart of each test result as a share of the Start Line result, where 100 is the Start Line.', testsCfg(saved, items), tTable)
+        : '<p class="muted small">The chart starts after your first retest. Your results so far:</p>' + tTable);
+    /* Long pushes by week against the plan */
+    var lp = myLong();
+    h += card('Long pushes by week', lp.length ? chartBox('long', 'Bar chart of long push minutes by week, against the plan. ' + longSay(lp), longCfg(lp),
+      tbl('Long push minutes by week', ['Week of', 'Planned', 'Pushed'], lp.map(function (x) { return [fmtDay(x.d), x.plan + ' min', x.done == null ? 'Still to come' : x.done + ' min']; })))
+      : '<p class="muted">Long pushes in the plan will show here.</p>');
+    /* Weight, private */
+    var ws = weightSeries(), wm = T.msg && T.msg.r === 'weight' ? mnote(T.msg.kind || 'ok', esc(T.msg.text), T.msg.icon || 'tick') : '';
+    var wrows = ws.slice().reverse().map(function (x) {
+      var del = x.src ? { html: esc('From the ' + x.src) } : T.confirm === 'wt:' + x.d
+        ? { html: '<span class="wt-q" role="group" aria-labelledby="wq-' + x.d + '"><span id="wq-' + x.d + '">Delete this weigh-in?</span> <button class="btn slim danger" data-act="wt-del" data-d="' + x.d + '">Delete</button> <button class="btn slim quiet" data-act="wt-keep" data-d="' + x.d + '">Keep it</button></span>' }
+        : { html: 'Weigh-in <button class="link-btn small" data-act="wt-ask" data-d="' + x.d + '" aria-label="Delete the weigh-in for ' + esc(fmtDay(x.d)) + '">Delete</button>' };
+      return [fmtDay(x.d), num(x.kg) + ' kg', del];
+    });
+    h += card('Weight', wm + fuelNote() + (ws.length ? '<p class="muted small">The shaded band is 88 to 90 kg.</p>' + chartBox('wt', 'Line chart of weight. Latest ' + num(ws[ws.length - 1].kg) + ' kg on ' + fmtDay(ws[ws.length - 1].d) + '. The shaded band is 88 to 90 kg.', weightCfg(ws),
+      tbl('Weight', ['Date', 'Weight', 'From'], wrows)) : '<p class="muted">Your weekly weight will show here after your first weigh-in.</p>') +
+      '<button class="btn" data-act="wt-log">' + ic('scale', 22) + 'Log today\'s weight</button>', '<p class="tag">' + ic('lock', 16) + 'Private. Only you can see this.</p>');
+    return h + '</div>';
+  }
+
+  /* ----- Milestones: first session, each full week, retests, longest push, race day. Once each, on this device. ----- */
+  function bestPush() {
+    var b = 0;
+    Object.keys(state.sessions).forEach(function (k) { var L = state.sessions[k]; if (L.status === 'done' && L.push && L.push.secs > b) { b = L.push.secs; } });
+    return b;
+  }
+  function earned() {
+    var got = {}, t = today(), c, last = Math.min(calWeekOf(t), P.weeks.length - 1);
+    if (totalDone() > 0) { got.first = 'That is your first session done.'; }
+    for (c = 0; c <= last; c++) {
+      var wc = weekCounts(weekStart(c));
+      if (wc.planned > 0 && wc.done >= wc.planned) { got['wk:' + c] = 'That is every session this week done.'; }
+    }
+    if (testSaved('retest1')) { got.retest1 = ''; }
+    if (testSaved('retest2')) { got.retest2 = ''; }
+    if (t === P.race) { got.race = ''; }
+    return got;
+  }
+  /* quiet: note what has been reached without celebrating (first run, or a copy from another device) */
+  function celebrate(quiet) {
+    var ce = state.ui.cele, got = earned(), best = bestPush(), said = [], any = false;
+    if (!ce) { state.ui.cele = { seen: {}, best: best }; Object.keys(got).forEach(function (k) { state.ui.cele.seen[k] = 1; }); lsSave(); return ''; }
+    Object.keys(got).forEach(function (k) { if (!ce.seen[k]) { ce.seen[k] = 1; if (!quiet) { any = true; if (got[k]) { said.push(got[k]); } } } });
+    if (best > ce.best) { if (ce.best > 0 && !quiet) { any = true; said.push('Your longest push yet: ' + Math.round(best / 60) + ' minutes.'); } ce.best = best; }
+    lsSave();
+    if (any) { confetti(); }
+    return said.join(' ');
+  }
+  /* The milestone notes are device-only (ui), so they are saved without counting as a change to the log */
+  function lsSave() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* not saved, they may show again */ } }
+  function confetti() {
+    if (reduced() || document.hidden) { return; }
+    var cv = document.createElement('canvas'), x = cv.getContext && cv.getContext('2d');
+    if (!x) { return; }
+    var W = window.innerWidth, H = window.innerHeight, dpr = Math.min(2, window.devicePixelRatio || 1), cols = ['#7100FE', '#5B2A86', '#B98CFF', '#FFFFFF', '#FFFFFF', '#D9C2FF'];
+    var n = W < 700 ? 90 : 150, ps = [], i, t0 = 0;
+    cv.width = W * dpr; cv.height = H * dpr; cv.className = 'confetti'; cv.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(cv); x.scale(dpr, dpr);
+    for (i = 0; i < n; i++) { ps.push({ x: W / 2 + (Math.random() - 0.5) * W * 0.4, y: H * 0.38, vx: (Math.random() - 0.5) * 13, vy: -Math.random() * 13 - 4, a: Math.random() * 6.3, va: (Math.random() - 0.5) * 0.3, w: 6 + Math.random() * 7, h: 4 + Math.random() * 4, c: cols[i % cols.length] }); }
+    function step(now) {
+      if (!t0) { t0 = now; }
+      x.clearRect(0, 0, W, H);
+      ps.forEach(function (p) {
+        p.vy += 0.33; p.vx *= 0.99; p.x += p.vx; p.y += p.vy; p.a += p.va;
+        x.save(); x.translate(p.x, p.y); x.rotate(p.a); x.fillStyle = p.c; x.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        if (p.c === '#FFFFFF') { x.strokeStyle = '#B98CFF'; x.lineWidth = 1; x.strokeRect(-p.w / 2, -p.h / 2, p.w, p.h); }
+        x.restore();
+      });
+      if (now - t0 < 2600 && cv.isConnected) { requestAnimationFrame(step); } else { cv.remove(); }
+    }
+    requestAnimationFrame(step);
+  }
+
+  /* ----- Export: everything as JSON, or one table at a time as CSV ----- */
+  var CSV_KINDS = [['sessions', 'Sessions'], ['sets', 'Exercise sets'], ['tests', 'Tests'], ['diary', 'Diary'], ['weight', 'Weight'], ['safety', 'Safety log'], ['updates', 'Updates']];
+  function exportCard() {
+    var k = T.csvKind || 'sessions', m = T.msg && T.msg.r === 'export' ? mnote(T.msg.kind || 'ok', esc(T.msg.text)) : '';
+    return '<div class="card"><div class="card-pad"><h3 class="sub-h">Download your data</h3><p class="muted small">A copy for you to keep. It includes private things such as chemo dates, weight and the safety log, so keep the file somewhere safe.</p>' + m +
+      '<button class="btn ghost" data-act="exp-json">' + ic('download', 20) + 'Everything, as one JSON file</button>' +
+      '<p class="field-l" id="csv-l">Or one table, as a CSV file for a spreadsheet</p><div class="chips" role="group" aria-labelledby="csv-l">' + CSV_KINDS.map(function (x) {
+        return '<button class="chip" data-act="exp-kind" data-k="' + x[0] + '" aria-pressed="' + (k === x[0]) + '">' + esc(x[1]) + '</button>';
+      }).join('') + '</div><button class="btn ghost" data-act="exp-csv">' + ic('download', 20) + 'Download the CSV file</button></div></div>';
+  }
+  function expDone(ok, name) {
+    if (ok === null) { return; }
+    flash('export', ok ? 'Done: ' + name + '. It holds private data, so keep it safe.' : 'This browser would not make the file. Try again in Safari or Chrome.', ok ? '' : 'warn');
+    refresh(); settle();
+  }
+  function sessTitle(kind) { var x = P.sessions[kind]; return x && x.title ? x.title : kind; }
+  function mins(secs) { return secs == null ? '' : Math.round(secs / 6) / 10; }
+  function csvRows(k) {
+    var keys = Object.keys(state.sessions).sort(), out;
+    if (k === 'sessions') {
+      out = [['Date', 'Session', 'Status', 'Effort (1 to 10)', 'Breathlessness (0 to 10)', 'Long push minutes', 'Miles', 'Steve pushed some', 'Route', 'Yoga minutes', 'Stopped because', 'Note']];
+      keys.forEach(function (d) {
+        var L = state.sessions[d], pu = L.push || {};
+        out.push([d, sessTitle(L.kind), L.status === 'progress' ? 'Started' : L.status === 'done' ? 'Done' : 'Stopped early', L.effort, L.breath, mins(pu.secs), pu.miles, L.push ? (pu.steve ? 'Yes' : 'No') : '', pu.route || '', L.yoga ? mins(L.yoga.secs) : '', L.stop ? stopWord(L.stop.why) : '', L.note]);
+      });
+    } else if (k === 'sets') {
+      out = [['Date', 'Session', 'Exercise', 'Set', 'Reps', 'Weight (kg)', 'Seconds', 'Done', 'Exercise effort (1 to 10)']];
+      keys.forEach(function (d) {
+        var L = state.sessions[d];
+        Object.keys(L.ex).forEach(function (id) {
+          var E = L.ex[id];
+          E.sets.forEach(function (t, i) { out.push([d, sessTitle(L.kind), P.exercises[id].name, i + 1, t.r, t.kg, t.s, t.done ? 'Yes' : 'No', i === 0 ? E.effort : '']); });
+        });
+      });
+    } else if (k === 'tests') {
+      out = [['Test', 'Date', 'Measure', 'Value', 'Unit']];
+      P.tests.forEach(function (t) {
+        var r = state.tests[t.id];
+        if (!r || !r.saved) { return; }
+        P.testBody.concat(P.testItems).forEach(function (f) { if (r[f.id] != null) { out.push([t.name, r.date, f.label, r[f.id], f.unit || 'out of 10']); } });
+      });
+    } else if (k === 'diary') {
+      out = [['Date', 'Time', 'Feeling', 'Energy (1 to 5)', 'Shared with supporters', 'Text', 'Photo description']];
+      state.diary.forEach(function (e) { out.push([e.date, e.time, FEEL[e.feeling - 1], e.energy, e.shared ? 'Yes' : 'No', e.text, e.photo ? (e.alt || 'Photo') : '']); });
+    } else if (k === 'weight') {
+      out = [['Date', 'Weight (kg)', 'From']];
+      weightSeries().forEach(function (x) { out.push([x.d, x.kg, x.src ? x.src : 'Weigh-in']); });
+    } else if (k === 'safety') {
+      out = [['Date', 'Time', 'Session', 'Reason', 'Note']];
+      state.safety.forEach(function (e) { out.push([e.date, e.time, e.what, stopWord(e.why), e.note]); });
+    } else {
+      out = [['Date', 'Time', 'Text', 'Photo description']];
+      state.updates.forEach(function (u) { out.push([u.date, u.time, u.text, u.photo ? (u.alt || 'Photo') : '']); });
+    }
+    return out;
+  }
+  /* A text cell that starts like a formula is written so a spreadsheet shows it as text and never runs it */
+  function csvCell(v) {
+    if (v == null) { return ''; }
+    if (typeof v === 'number') { return isFinite(v) ? String(v) : ''; }
+    v = String(v);
+    if (/^[=+\-@\t\r]/.test(v)) { v = "'" + v; }
+    return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  }
+  function toCsv(rows) { return '﻿' + rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n') + '\r\n'; }
 
   /* ================= Actions ================= */
   function exRef(el) { var L = logFor(route.iso), id = el.dataset.ex; return { L: L, id: id, e: L.ex[id], i: +el.dataset.i, b: specOf(L).blocks.filter(function (b) { return b.id === id; })[0] }; }
@@ -4129,7 +4502,8 @@
       L.status = 'done'; L.doneAt = L.doneAt || Date.now();
       commit(route.iso);
       state.ui.focus = route.iso <= today() ? route.iso : today(); state.ui.focusOn = today(); state.ui.region = 'session'; save();
-      flash('session', was === 'done' ? 'Changes saved.' : (firstEver ? 'First session saved. Nice work.' : 'Session saved. Nice work.'));
+      var won = celebrate(false);
+      flash('session', (was === 'done' ? 'Changes saved.' : (firstEver ? 'First session saved. Nice work.' : 'Session saved. Nice work.')) + (won ? ' ' + won : ''));
       go('#/');
     },
     'log-ask': function () { T.confirm = 'log'; refresh(); focusKey('act=log-keep'); },
@@ -4175,7 +4549,8 @@
       if (!any) { shudder(el); flash('test', 'Nothing entered yet. Tap a row to add a result.', 'warn'); refresh(); return; }
       var first = !t.saved;
       setTest(id, function (r) { r.saved = true; r.savedAt = r.savedAt || Date.now(); delete r.stop; });
-      flash('test', first ? testDef(id).name + ' saved. ' + (id === 'start' ? 'Nice work.' : 'Starting weights recalculated.') : 'Changes saved.' + (id === 'start' ? '' : ' Starting weights recalculated.'));
+      var won = celebrate(false);
+      flash('test', (won ? won + ' ' : '') + (first ? testDef(id).name + ' saved. ' + (id === 'start' ? 'Nice work.' : 'Starting weights recalculated.') : 'Changes saved.' + (id === 'start' ? '' : ' Starting weights recalculated.')));
       refresh();
       var card = $('#main .note.ok'); if (card) { card.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' }); }
     },
@@ -4190,6 +4565,52 @@
       openKeypad({ title: 'Another dumbbell', cue: 'KG', unit: 'kg', dec: true, max: 60, onOk: function (v) {
         if (v > 0 && state.settings.dumbbells.indexOf(v) < 0) { state.settings.dumbbells.push(v); state.settings.dumbbells.sort(function (a, b) { return a - b; }); save(); }
       } });
+    },
+    'wt-log': function () {
+      var t = today();
+      openKeypad({ title: 'Weight today', cue: 'KG', unit: 'kg', value: state.weights[t] != null ? state.weights[t] : null, dec: true, max: 250, min: 30, onOk: function (v) {
+        state.weights[t] = Math.round(v * 10) / 10;
+        save();
+        var f = fuelDrop();
+        flash(route.name === 'progress' ? 'weight' : 'progress', 'Weight saved: ' + num(state.weights[t]) + ' kg. Private, only you can see it.' + (f ? ' It is down ' + num(f.drop) + ' kg in two weeks: see the note.' : ''), '', 'lock');
+      } });
+    },
+    'wt-ask': function (el) { T.confirm = 'wt:' + el.dataset.d; refresh(); focusKey('act=wt-keep|d=' + el.dataset.d); },
+    'wt-keep': function (el) { var d = el.dataset.d; T.confirm = null; refresh(); focusKey('act=wt-ask|d=' + d); },
+    'wt-del': function (el) {
+      var d = el.dataset.d;
+      if (!own(state.weights, d)) { return; }
+      delete state.weights[d]; T.confirm = null; save();
+      flash('weight', 'Weight for ' + fmtDay(d) + ' deleted.');
+      refresh(); settle();
+    },
+    'ch-table': function (el) {
+      var id = el.dataset.c, box = $('#tb-' + id), open = !T.tables[id];
+      if (!box) { return; }
+      T.tables[id] = open; box.hidden = !open;
+      el.setAttribute('aria-expanded', String(open)); el.textContent = open ? 'Hide the table' : 'Show as table';
+    },
+    'exp-kind': function (el) {
+      T.csvKind = el.dataset.k;
+      $$('[data-act="exp-kind"]').forEach(function (b) { b.setAttribute('aria-pressed', String(b === el)); });
+    },
+    'exp-json': function () {
+      var stamp = realToday(), name = '26-2-rounds-all-' + stamp + '.json', ids = [];
+      state.diary.concat(state.updates).forEach(function (e) { if (e.photo && ids.indexOf(e.photo) < 0) { ids.push(e.photo); } });
+      say('Getting your data ready.');
+      Promise.all(ids.map(function (id) { return photoGet(id).then(function (p) { return p ? [id, p] : null; }, function () { return null; }); })).then(function (got) {
+        var photos = {};
+        got.forEach(function (x) { if (x) { photos[x[0]] = x[1]; } });
+        var all = syncable(state);
+        delete all.pub; delete all.stamps;
+        all.settings.helpline = state.settings.helpline;
+        var text = JSON.stringify({ app: '26.2 Rounds', version: VERSION, exported: new Date().toISOString(), note: 'Everything Mark has logged. Private: keep this file safe.', data: all, photos: photos }, null, 2);
+        deliverFile(name, text, function (ok) { expDone(ok, name); }, 'application/json');
+      });
+    },
+    'exp-csv': function () {
+      var k = T.csvKind || 'sessions', name = '26-2-rounds-' + k + '-' + realToday() + '.csv';
+      deliverFile(name, toCsv(csvRows(k)), function (ok) { expDone(ok, name); }, 'text/csv');
     },
     'dayb-phase': function (el) { T.daybookPhase = el.dataset.p; T.msg = null; refresh(); },
     'dayb-get': function () {
