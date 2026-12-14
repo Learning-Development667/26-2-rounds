@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.4.0';
+  var VERSION = '0.4.1';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 4;
@@ -2442,7 +2442,10 @@
     });
     return tokenWait;
   }
+  var gen = 0, syncGen = 0;  /* gen goes up at every sign-out. A sync that began before it must not carry on. */
+  function live(v) { if (syncGen !== gen) { var e = new Error('stopped'); e.later = true; throw e; } return v; }
   function signOut() {
+    gen++;
     auth = null; keepAuth();
     meta.base = null; putMeta();
     clearTimeout(syncTimer);
@@ -2544,7 +2547,9 @@
   function photoData(id, tok) {
     return photoGet(id).then(function (p) {
       if (p || !tok || noPhoto[id]) { return p; }
+      var g = gen;
       return fsGet('private/state/photos/' + id, tok).then(function (d) {
+        if (g !== gen) { return null; }
         if (!okPhoto(d)) { noPhoto[id] = 1; return null; }
         var q = { data: d.data, w: +d.w || 0, h: +d.h || 0 };
         photoPut(id, q).catch(nothing);
@@ -2655,7 +2660,7 @@
     /* Never change what is on screen under a tool, a timer or a half-typed message */
     if (tool || typing()) { syncSoon(8000); return Promise.resolve(false); }
     if (navigator.onLine === false) { setSync('offline'); return Promise.resolve(false); }
-    syncing = true; setSync('busy');
+    syncing = true; syncGen = gen; setSync('busy');
     return getToken().then(function (tok) { return pull(tok, 0); }).then(function () {
       meta.at = Date.now(); putMeta(); setSync('idle');
       return true;
@@ -2747,7 +2752,7 @@
     if (!tool && !typing()) { refresh(); }
   }
   function pull(tok, tries) {
-    return fsGet('private/state', tok).then(function (remote) {
+    return fsGet('private/state', tok).then(live).then(function (remote) {
       if (tool || typing()) { var w = new Error('later'); w.later = true; throw w; }
       var R = null, needPush = false, how;
       if (remote) {
@@ -2762,13 +2767,13 @@
         /* Whatever was waiting here has now been folded in, or lost to a newer change */
         meta.dirty = needPush;
       } else if (!R) { needPush = true; }
-      return uploadPhotos(tok).then(function () { return publish(tok); }).then(function () {
+      return uploadPhotos(tok).then(function () { return publish(tok); }).then(live).then(function () {
         if (!needPush && !meta.dirty) { meta.base = remote ? remote.rev : null; putMeta(); return null; }
         var snap = seq, rev = Math.max(Date.now(), (remote ? +remote.rev || 0 : 0) + 1), json = JSON.stringify(syncable(state));
         if (json.length > 950000) { var big = new Error('too big'); big.big = true; throw big; }
         var wr = wSet('private/state', { json: json, rev: rev, v: SCHEMA });
         wr.currentDocument = remote ? { updateTime: remote._t } : { exists: false };
-        return fsCommit([wr], tok).then(function () {
+        return fsCommit([wr], tok).then(live).then(function () {
           meta.base = rev; meta.dirty = seq !== snap; putMeta();
         }, function (e) {
           /* Another device saved in the meantime. Fetch its copy and go round again. */
@@ -2781,13 +2786,13 @@
   function uploadPhotos(tok) {
     var job = Promise.resolve();
     meta.up.slice().forEach(function (id) {
-      job = job.then(function () { return photoGet(id); }).then(function (p) {
+      job = job.then(live).then(function () { return photoGet(id); }).then(live).then(function (p) {
         if (!p) { meta.up = meta.up.filter(function (x) { return x !== id; }); putMeta(); return null; }
-        return fsCommit([wSet('private/state/photos/' + id, { data: p.data, w: p.w, h: p.h })], tok).then(function () { meta.up = meta.up.filter(function (x) { return x !== id; }); putMeta(); });
+        return fsCommit([wSet('private/state/photos/' + id, { data: p.data, w: p.w, h: p.h })], tok).then(live).then(function () { meta.up = meta.up.filter(function (x) { return x !== id; }); putMeta(); });
       });
     });
     meta.gone.slice().forEach(function (id) {
-      job = job.then(function () { return fsCommit([wDel('private/state/photos/' + id)], tok); }).then(function () { meta.gone = meta.gone.filter(function (x) { return x !== id; }); putMeta(); });
+      job = job.then(live).then(function () { return fsCommit([wDel('private/state/photos/' + id)], tok); }).then(live).then(function () { meta.gone = meta.gone.filter(function (x) { return x !== id; }); putMeta(); });
     });
     return job;
   }
@@ -2829,24 +2834,38 @@
     state.updates.forEach(function (u) { m[u.id] = { kind: 'update', text: u.text, date: u.date, time: u.time, feeling: 0, energy: 0, pid: u.photo || '', alt: u.alt || '' }; });
     return m;
   }
+  /* The IDs of everything on the supporter page right now. One read for each. */
+  function pubIds(tok) {
+    return http(fsUrl(':runQuery'), { method: 'POST', json: { structuredQuery: { from: [{ collectionId: 'public_updates' }], select: { fields: [{ fieldPath: '__name__' }] } } }, token: tok }).then(function (rows) {
+      return (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.document; }).map(function (r) { return String(r.document.name).split('/').pop(); });
+    });
+  }
+  /* Ask Firebase what is public rather than trust this device's notes, so anything public that
+     should not be comes down, whichever device put it up and whatever went wrong at the time. */
   function publish(tok) {
-    var want = pubItems(), have = state.pub, next = {}, changed = false, job = Promise.resolve();
+    return pubIds(tok).then(live).then(function (ids) { return publishTo(tok, ids); });
+  }
+  function publishTo(tok, ids) {
+    var want = pubItems(), have = {}, next = {}, changed = false, job = Promise.resolve();
+    if (own(state.pub, '~sum')) { have['~sum'] = state.pub['~sum']; }
+    ids.forEach(function (id) { have[id] = own(state.pub, id) ? state.pub[id] : ''; });
     Object.keys(have).forEach(function (k) { next[k] = have[k]; });
-    function fin() { if (changed) { state.pub = next; save(); } }
+    changed = JSON.stringify(next) !== JSON.stringify(state.pub);
+    function fin() { if (changed && syncGen === gen) { state.pub = next; save(); } }
     Object.keys(have).forEach(function (id) {
       if (id === '~sum' || own(want, id)) { return; }
-      job = job.then(function () { return fsCommit([wDel('public_updates/' + id + '/photo/main'), wDel('cheers/' + id), wDel('public_updates/' + id)], tok); }).then(function () { delete next[id]; changed = true; });
+      job = job.then(live).then(function () { return fsCommit([wDel('public_updates/' + id + '/photo/main'), wDel('cheers/' + id), wDel('public_updates/' + id)], tok); }).then(function () { delete next[id]; changed = true; });
     });
     Object.keys(want).forEach(function (id) {
       var it = want[id];
-      job = job.then(function () { return it.pid ? photoData(it.pid, tok) : null; }).then(function (ph) {
+      job = job.then(live).then(function () { return it.pid ? photoData(it.pid, tok) : null; }).then(function (ph) {
         var doc = { kind: it.kind, text: it.text, date: it.date, time: it.time, feeling: it.feeling, energy: it.energy, photo: !!ph, alt: ph ? it.alt : '', pw: ph ? ph.w : 0, ph: ph ? ph.h : 0, at: +id.slice(1) || 0 };
         var hash = h32(JSON.stringify(doc) + '|' + (ph ? it.pid : ''));
         if (have[id] === hash) { return null; }
         return fsCommit([wSet('public_updates/' + id, doc), ph ? wSet('public_updates/' + id + '/photo/main', { data: ph.data }) : wDel('public_updates/' + id + '/photo/main')], tok).then(function () { next[id] = hash; changed = true; });
       });
     });
-    job = job.then(function () {
+    job = job.then(live).then(function () {
       var json = JSON.stringify(buildSummary()), hash = h32(json);
       if (have['~sum'] === hash) { return null; }
       return fsCommit([wSet('public_progress/summary', { json: json, at: Date.now() })], tok).then(function () { next['~sum'] = hash; changed = true; });
@@ -2859,7 +2878,7 @@
   if (!sup || typeof sup !== 'object') { sup = {}; }
   sup = { cheered: sup.cheered && typeof sup.cheered === 'object' && !Array.isArray(sup.cheered) ? sup.cheered : {}, sent: Array.isArray(sup.sent) ? sup.sent.filter(function (t) { return typeof t === 'number'; }).slice(-10) : [], name: typeof sup.name === 'string' ? sup.name.slice(0, 40) : '' };
   function putSup() { lsSet(SUPKEY, sup); }
-  var S = { st: 'idle', err: '', busy: false, sum: null, ups: [], cheers: {}, cms: [], hidden: [], hidOpen: false, at: 0, nUp: 5, nCm: 15, moreUp: false, moreCm: false, photos: {}, live: null, liveAt: 0 };
+  var S = { st: 'idle', err: '', busy: false, sum: null, ups: [], cheers: {}, cms: [], hidden: [], hidOpen: false, paused: false, at: 0, nUp: 5, nCm: 15, moreUp: false, moreCm: false, photos: {}, live: null, liveAt: 0 };
   var INTRO = 'Mark Brown is training for the ' + P.raceName + ' on ' + fmtFull(P.race) + '. He will do it in a day wheelchair, sharing the push with his friend Steve, to raise money for Pancreatic Cancer UK.';
   function supLink() { return location.origin + location.pathname + '#/supporters'; }
   function money(n) { try { return '£' + Number(n).toLocaleString('en-GB', { maximumFractionDigits: 2 }); } catch (e) { return '£' + num(n); } }
@@ -2886,7 +2905,7 @@
       pw: d.pw > 0 && d.pw < 5000 ? Math.round(d.pw) : 0, ph: d.ph > 0 && d.ph < 5000 ? Math.round(d.ph) : 0 };
   }
   function cleanCm(d) {
-    if (!d || !/^[A-Za-z0-9_-]{1,60}$/.test(d._id) || typeof d.name !== 'string' || typeof d.message !== 'string') { return null; }
+    if (!d || !d._id || typeof d.name !== 'string' || typeof d.message !== 'string') { return null; }
     return { id: d._id, name: d.name.slice(0, 40), message: d.message.slice(0, 500), at: +d.at || 0 };
   }
   function loadPublic(force) {
@@ -2895,8 +2914,9 @@
     var first = S.st !== 'ok';
     if (first) { S.st = 'loading'; }
     S.busy = true;
-    Promise.all([fsGet('public_progress/summary'), fsQuery('public_updates', S.nUp + 1), fsQuery('comments', S.nCm + 1)]).then(function (r) {
+    Promise.all([fsGet('public_progress/summary'), fsQuery('public_updates', S.nUp + 1), fsQuery('comments', S.nCm + 1), isOwner() ? fsGet('public_progress/paused') : null]).then(function (r) {
       var sum = null;
+      S.paused = !!r[3];
       try { sum = r[0] && typeof r[0].json === 'string' ? cleanSum(JSON.parse(r[0].json)) : null; } catch (e) { sum = null; }
       S.sum = sum;
       S.moreUp = r[1].length > S.nUp; S.ups = r[1].slice(0, S.nUp).map(cleanUp).filter(Boolean);
@@ -3044,7 +3064,7 @@
     if (st !== 'ok') { return '<p class="muted">Comments will appear here.</p>'; }
     if (!S.cms.length) { return '<p class="muted">No comments yet. Yours could be the first.</p>'; }
     return '<ul class="entries">' + S.cms.map(function (c) {
-      return '<li class="entry" data-sid="cm:' + c.id + '"><div class="entry-h"><span>' + esc(c.name) + '</span><span class="when">' + esc(c.at ? cap(fmtStamp(c.at)) : 'Just now') + '</span></div><p>' + esc(c.message) + '</p></li>';
+      return '<li class="entry" data-sid="cm:' + esc(c.id) + '"><div class="entry-h"><span>' + esc(c.name) + '</span><span class="when">' + esc(c.at ? cap(fmtStamp(c.at)) : 'Just now') + '</span></div><p>' + esc(c.message) + '</p></li>';
     }).join('') + '</ul>' + (S.moreCm && S.nCm < 45 ? '<button class="btn ghost" data-act="sup-more-cm">Show more comments</button>' : '');
   }
   function commentForm() {
@@ -3154,6 +3174,7 @@
     w.updateTransforms = [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }];
     T.cmBusy = true; go.textContent = 'Posting...'; go.setAttribute('aria-disabled', 'true');
     fsCommit([w]).then(function () { after(true, id); }, function (e) {
+      if (e && e.status === 403) { return fsGet('public_progress/paused').then(function (p) { cstat(p ? 'Comments are switched off for now. Your message is still here if you want to try later.' : 'That did not go through. Please try again.', 'warn'); }, function () { cstat('That did not go through. Please try again.', 'warn'); }); }
       cstat(e && e.net ? 'No connection just now. Your message is still here. Try again in a moment.' : e && e.status === 429 ? 'The page is very busy today. Please try again tomorrow.' : 'That did not go through. Please try again.', 'warn');
     }).then(function () { T.cmBusy = false; if (go.isConnected) { go.textContent = 'Post comment'; go.removeAttribute('aria-disabled'); } });
   }
@@ -3227,6 +3248,7 @@
       h += '<button class="link-btn" data-act="hid-toggle" aria-expanded="' + !!S.hidOpen + '">Hidden comments (' + S.hidden.length + ')<span class="chev">' + ic('chevD', 18) + '</span></button>';
       if (S.hidOpen) { h += '<ul class="entries">' + S.hidden.map(function (c) { return ownCm(c, true); }).join('') + '</ul>'; }
     }
+    if (S.st === 'ok') { h += '<button class="switch" role="switch" data-act="cm-pause" aria-checked="' + !!S.paused + '"><span class="sl">Pause comments<small>On: nobody can add a comment. The ones already there stay, and cheers still work.</small></span><span class="so">' + (S.paused ? 'On' : 'Off') + '</span><span class="sw"></span></button>'; }
     return h + '</div>';
   }
   function syncCard() {
@@ -3414,7 +3436,7 @@
       history.replaceState(null, '', location.pathname + location.search + '#/');
     }
     /* Once the supporter page exists, a device that has never been used for training is a supporter's */
-    if (route.name === 'today' && !mine() && (cfgState === 'ok' || cfgState === 'wait')) {
+    if (route.name !== 'supporters' && route.name !== 'settings' && !mine() && (cfgState === 'ok' || cfgState === 'wait')) {
       if (cfgState === 'wait') { route = { name: 'wait' }; }
       else { history.replaceState(null, '', location.pathname + location.search + '#/supporters'); route = { name: 'supporters' }; }
     }
@@ -3731,6 +3753,16 @@
         report('supporters', 'Comment is back on the supporter page.');
       }, function (e) { report('supporters', 'Could not show it. ' + errText(e), 'warn'); }).then(function () { T.modBusy = false; });
     },
+    'cm-pause': function () {
+      var on = !S.paused;
+      if (T.modBusy) { return; }
+      T.modBusy = true;
+      getToken().then(function (tok) { return fsCommit([on ? wSet('public_progress/paused', { at: Date.now() }) : wDel('public_progress/paused')], tok); }).then(function () {
+        S.paused = on;
+        report('supporters', on ? 'Comments are paused. Nobody can add one until you switch this off.' : 'Comments are open again.');
+        focusKey('act=cm-pause');
+      }, function (e) { report('supporters', 'Could not change it. ' + errText(e), 'warn'); }).then(function () { T.modBusy = false; });
+    },
     'cm-ask': function (el) { T.confirm = 'cm:' + el.dataset.id; paintRegion('supporters'); focusKey('act=cm-keep|id=' + el.dataset.id + (el.dataset.h ? '|h=1' : '')); },
     'cm-keep': function (el) { var id = el.dataset.id, hk = el.dataset.h ? '|h=1' : ''; T.confirm = null; paintRegion('supporters'); focusKey('act=cm-ask|id=' + id + hk); },
     'cm-del': function (el) {
@@ -3766,6 +3798,16 @@
       refresh(); focusKey('act=clear-ask');
     },
     'clear-all': function () {
+      if (T.clearing) { return; }
+      T.clearing = true;
+      syncNow().then(function (ok) {
+        T.clearing = false;
+        if (ok) { A['clear-all-go'](); return; }
+        flash('settings:data', 'Could not reach your synced copy just now, so nothing has been cleared. Try again in a moment.', 'warn');
+        refresh(); settle(); focusKey('act=clear-all');
+      });
+    },
+    'clear-all-go': function () {
       var old = state;
       old.diary.concat(old.updates).forEach(function (e) { dropPhoto(e.photo); });
       if (old.ui.draft.photo) { photoDel(old.ui.draft.photo); }

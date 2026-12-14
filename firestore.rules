@@ -62,6 +62,7 @@ service cloud.firestore {
     // ---- Comments from supporters ----
     // The public can add a comment and nothing else: a name of 1 to 40
     // characters, a message of 1 to 500, and the time, which the server sets.
+    // The "Pause comments" switch in the app stops all new comments.
     match /comments/{id} {
       allow get: if true;
       allow list: if smallList() || isOwner();
@@ -76,6 +77,8 @@ service cloud.firestore {
         && request.resource.data.message.size() <= 500
         && request.resource.data.at is timestamp
         && request.resource.data.at == request.time
+        && id.matches('^[A-Za-z0-9]{20}$')
+        && !exists(/databases/$(database)/documents/public_progress/paused)
       );
       allow update, delete: if isOwner();
     }
@@ -89,6 +92,7 @@ service cloud.firestore {
       allow create: if isOwner() || (
         exists(/databases/$(database)/documents/public_updates/$(id))
         && request.resource.data.keys().hasOnly(['n'])
+        && request.resource.data.n is int
         && request.resource.data.n == 1
       );
       allow update: if isOwner() || (
