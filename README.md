@@ -1,1 +1,33 @@
-# 26-2-rounds
+# 26.2 Rounds
+
+Mark Brown's training app for the adidas Manchester Marathon on 18 April 2027, which he is doing in a day wheelchair with his friend Steve. 26.2 Rounds is Mark Brown's personal fundraiser in aid of Pancreatic Cancer UK.
+
+Live app: https://learning-development667.github.io/26-2-rounds/
+
+Supporter page: https://learning-development667.github.io/26-2-rounds/#/supporters
+
+## How it is built
+
+- Plain HTML, CSS and JavaScript, served by GitHub Pages from the `main` branch.
+- `js/scripts.js` holds all the app code. `content/plan.js` holds the training plan. Styles are in `index.html`.
+- Everything is saved on the device first. When `js/config.js` is present and Mark is signed in, his log also syncs to his own Firebase project.
+- Private data (chemo and away dates, weight, breathlessness, the safety log, unshared diary entries) is only ever stored on Mark's devices and in his private Firebase space. Firestore security rules in `firestore.rules` stop anyone else reading it.
+
+## js/config.js
+
+Mark creates this file himself. It holds only the Firebase web settings, which are safe to be public by design:
+
+```js
+window.ROUNDS_CONFIG = {
+  firebase: {
+    apiKey: "...",
+    authDomain: "...",
+    projectId: "...",
+    storageBucket: "...",
+    messagingSenderId: "...",
+    appId: "..."
+  }
+};
+```
+
+Without this file the app works on the device only, and nothing is sent anywhere.

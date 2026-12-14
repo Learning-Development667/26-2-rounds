@@ -8,10 +8,10 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.4.4';
+  var VERSION = '0.5.0';
   var P = window.PLAN;
   var KEY = 'rounds262';
-  var SCHEMA = 4;
+  var SCHEMA = 5;
 
   /* ================= Helpers ================= */
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -64,8 +64,9 @@
       /* helpline: the chemo helpline number. It stays on this device and is never sent anywhere. */
       settings: { dumbbells: [], hasChair: false, easyAfterChemo: false, helpline: '', sound: true, jgUrl: '', intro: '', raised: null },
       plan: {
-        chemo: P.chemo.slice(),
-        away: P.away.map(function (a) { return { from: a.from, to: a.to }; }),
+        /* Chemo and away dates start empty. Mark's own are in his saved log and come with sync. */
+        chemo: [],
+        away: [],
         /* repeats: plan weeks that each run one extra time (a week listed twice runs three times).
            repeatNo: offers turned down, by calendar week. */
         cancelled: {}, repeats: [], repeatNo: {}, ack: {}
@@ -199,8 +200,28 @@
     var raw = null;
     try { raw = localStorage.getItem(KEY); } catch (e) { storageOk = false; }
     if (!raw) { return fresh(); }
-    try { return migrate(JSON.parse(raw)); }
+    try { return unseed(migrate(JSON.parse(raw)), JSON.parse(raw)); }
     catch (e) { try { localStorage.setItem(KEY + '.damaged', raw); } catch (e2) { /* nothing more to do */ } return fresh(); }
+  }
+  /* Up to version 4 every new copy of the app started with Mark's chemo and away dates filled in, so a
+     supporter's phone that once opened it may still hold them. On a device that is not signed in and has
+     nothing else of Mark's, those lists are the old starting values: take them off, and save straight away
+     without noting a change, so the phone stays a supporter's. Mark's own devices keep theirs. */
+  function unseed(s, old) {
+    var signed = false;
+    try { signed = !!localStorage.getItem(KEY + '.auth'); } catch (e) { signed = false; }
+    if (!old || +old.v >= 5 || signed || (!s.plan.chemo.length && !s.plan.away.length)) { return s; }
+    var b = migrate(fresh()), same = function (a, d) { return JSON.stringify(a) === JSON.stringify(d); };
+    /* Anything at all in the saved copy, even something this version could not read, means it is Mark's */
+    var some = function (x) { return x && typeof x === 'object' && Object.keys(x).length > 0; };
+    if (['sessions', 'tests', 'diary', 'updates', 'safety', 'stamps'].some(function (k) { return some(old[k]); })) { return s; }
+    var only = !Object.keys(s.sessions).length && !Object.keys(s.tests).length && !s.diary.length && !s.updates.length && !s.safety.length &&
+      !Object.keys(s.stamps).length && same(s.settings, b.settings) &&
+      Object.keys(b.plan).every(function (k) { return k === 'chemo' || k === 'away' || same(s.plan[k], b.plan[k]); });
+    if (!only) { return s; }
+    s.plan.chemo = []; s.plan.away = [];
+    try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { /* it will be cleared next time */ }
+    return s;
   }
   function save() {
     stamp();
@@ -900,6 +921,13 @@
       if (w && h) { el.style.setProperty('--d', (Math.ceil(Math.sqrt(w * w + h * h)) + 8) + 'px'); }
     });
   }) : null;
+  /* The laser turns for 5 seconds after the screen or its region opens, then rests (WCAG 2.2.2).
+     A card drawn again later picks up where the turn has got to, so it does not start over. */
+  var laserT = Date.now();
+  function laser(inner, cls) {
+    var gone = Math.min(5, (Date.now() - laserT) / 1000);
+    return '<div class="laser" style="--ld:-' + gone.toFixed(2) + 's"><div class="laser-in' + (cls ? ' ' + cls : '') + '">' + inner + '</div></div>';
+  }
   function watchLasers() {
     if (!laserRO) { return; }
     laserRO.disconnect();
@@ -1769,6 +1797,7 @@
     set('supporters', esc(supSlice()));
   }
   function openRegion(id) {
+    laserT = Date.now();
     if (id === 'supporters' && isOwner()) {
       if (Date.now() - S.at > 15000) { loadPublic(true); }
       if (Date.now() - meta.at > 60000) { syncSoon(1500); }
@@ -1864,7 +1893,7 @@
     var inner = '<div class="hero"><p class="eyebrow">' + esc(eyebrow) + '</p>' +
       '<h4 class="hero-t">' + ic(KIND_ICON[p.kind], 28) + '<span>' + esc(p.title) + '</span></h4>' +
       '<p>' + statusPill(p, st) + easyTag + (meta && !p.cancelled ? ' <span class="hero-meta">' + esc(meta) + '</span>' : '') + '</p>' + body + btn + '</div>';
-    h += isT ? '<div class="laser"><div class="laser-in">' + inner + '</div></div>' : '<div class="plain-card">' + inner + '</div>';
+    h += isT ? laser(inner) : '<div class="plain-card">' + inner + '</div>';
     h += nearNote;
     h += dayTools(iso, p, log);
     if (!testSaved('start') && p.kind !== 'test' && p.kind !== 'before' && iso >= P.start) {
@@ -1916,11 +1945,11 @@
 
   function regionProgress() {
     var t = today(), wc = weekCounts(t), total = totalDone(), togo = diffDays(P.race, t), h = '';
-    h += '<div class="laser"><div class="laser-in count-card">' +
+    h += laser(
       (togo > 0 ? '<span class="big" data-count="' + togo + '" data-ck="togo">' + togo + '</span><span><strong>' + (togo === 1 ? 'day' : 'days') + ' to race day</strong></span>'
         : togo === 0 ? '<span class="big">Today</span><span><strong>Race day</strong></span>'
           : '<span class="big">Done</span><span><strong>Race day has been</strong></span>') +
-      '<span class="muted small">' + esc(fmtFull(P.race)) + ' · ' + esc(P.raceName) + '</span></div></div>';
+      '<span class="muted small">' + esc(fmtFull(P.race)) + ' · ' + esc(P.raceName) + '</span>', 'count-card');
     h += '<div class="stats"><div class="stat">' + ring(wc.done, wc.planned, wc.done + ' of ' + wc.planned + ' sessions done this week') + '<span class="lab">Sessions this week</span></div>' +
       '<div class="stat"><span class="big" data-count="' + total + '" data-ck="total">' + total + '</span><span class="lab">Sessions in total</span></div></div>';
     var saved = P.tests.filter(function (x) { return testSaved(x.id); });
@@ -2305,15 +2334,15 @@
 
   /* ----- config.js: Mark's own file. It may not be there, and that is fine. ----- */
   function readConfig() {
-    var c = null, f = null, jg = '';
+    var c = null, f = null;
     try { c = window.ROUNDS_CONFIG; } catch (e) { c = null; }
-    if (c && typeof c === 'object') { f = c.firebase; jg = c.justGivingAppId; } else { c = null; }
+    if (c && typeof c === 'object') { f = c.firebase; } else { c = null; }
     /* Also take the snippet exactly as the Firebase console gives it */
     if (!f) { try { f = typeof firebaseConfig === 'object' ? firebaseConfig : null; } catch (e2) { f = null; } }
     if (!f || typeof f !== 'object') { return null; }
     var key = typeof f.apiKey === 'string' ? f.apiKey.trim() : '', pid = typeof f.projectId === 'string' ? f.projectId.trim() : '';
     if (!/^[A-Za-z0-9_-]{20,80}$/.test(key) || !/^[a-z][a-z0-9-]{3,40}$/.test(pid)) { return null; }
-    var out = { key: key, pid: pid, jg: typeof jg === 'string' && /^[A-Za-z0-9]{6,40}$/.test(jg.trim()) ? jg.trim() : '', emu: null };
+    var out = { key: key, pid: pid, emu: null };
     /* For testing on this computer only: a local stand-in for Firebase */
     var em = c && c.emulator, local = /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/;
     if (em && typeof em === 'object' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && local.test(em.firestore) && local.test(em.auth)) { out.emu = { firestore: em.firestore, auth: em.auth }; }
@@ -2910,8 +2939,10 @@
       if (r && r.saved && r.date <= now && (r.armL != null || r.armR != null)) { arms.push({ n: t.name, d: r.date, l: r.armL != null ? r.armL : null, r: r.armR != null ? r.armR : null }); }
     });
     var rs = state.settings.raised;
-    return { v: 1, start: P.start, race: P.race, done: done, wk: wk, days: days, long: long, arms: arms, jg: jgClean(state.settings.jgUrl), raised: rs ? { amt: rs.amt, date: rs.date } : null, intro: state.settings.intro };
+    return { v: 1, start: P.start, race: P.race, done: done, wk: wk, days: days, long: long, arms: arms, jg: jgPage(), raised: rs ? { amt: rs.amt, date: rs.date } : null, intro: state.settings.intro };
   }
+  /* Mark's own page from Settings, or his main page if he has not set one */
+  function jgPage() { return jgClean(state.settings.jgUrl) || jgClean(P.jgPage); }
   function jgClean(u) { u = typeof u === 'string' ? u.trim() : ''; return /^https:\/\/(www\.)?justgiving\.com\/[A-Za-z0-9\/_.~%-]{1,200}$/.test(u) ? u : ''; }
   function h32(s) { var h = 5381, i; for (i = 0; i < s.length; i++) { h = ((h << 5) + h + s.charCodeAt(i)) | 0; } return (h >>> 0).toString(36) + '.' + s.length; }
   /* A diary entry written while trying another day keeps that day in the log, but supporters never see a date later than the day it was written */
@@ -2989,7 +3020,7 @@
   if (!sup || typeof sup !== 'object') { sup = {}; }
   sup = { cheered: sup.cheered && typeof sup.cheered === 'object' && !Array.isArray(sup.cheered) ? sup.cheered : {}, sent: Array.isArray(sup.sent) ? sup.sent.filter(function (t) { return typeof t === 'number'; }).slice(-10) : [], name: typeof sup.name === 'string' ? sup.name.slice(0, 40) : '' };
   function putSup() { lsSet(SUPKEY, sup); }
-  var S = { st: 'idle', err: '', busy: false, sum: null, ups: [], cheers: {}, cms: [], hidden: [], hidOpen: false, paused: false, at: 0, nUp: 5, nCm: 15, moreUp: false, moreCm: false, curUp: null, curCm: null, photos: {}, live: null, liveAt: 0 };
+  var S = { st: 'idle', err: '', busy: false, sum: null, ups: [], cheers: {}, cms: [], hidden: [], hidOpen: false, paused: false, at: 0, nUp: 5, nCm: 15, moreUp: false, moreCm: false, curUp: null, curCm: null, photos: {} };
   var INTRO = 'Mark Brown is training for the ' + P.raceName + ' on ' + fmtFull(P.race) + '. He will do it in a day wheelchair, sharing the push with his friend Steve, to raise money for Pancreatic Cancer UK.';
   function supLink() { return location.origin + location.pathname + '#/supporters'; }
   function money(n) { try { return '£' + Number(n).toLocaleString('en-GB', { maximumFractionDigits: 2 }); } catch (e) { return '£' + num(n); } }
@@ -3041,7 +3072,6 @@
     }).then(function () {
       S.busy = false;
       paintPublic();
-      loadLive();
       if (isOwner()) { loadHidden(); }
     });
   }
@@ -3110,16 +3140,6 @@
       if (route.name === 'today' && !tool) { paintRegion('supporters'); }
     }, nothing);
   }
-  /* JustGiving's own running total, if an app ID is in config.js and their service answers */
-  function loadLive() {
-    var m = S.sum && S.sum.jg ? /justgiving\.com\/(?:fundraising\/|page\/)?([A-Za-z0-9_-]{1,120})\/?$/.exec(S.sum.jg) : null;
-    if (!CFG || !CFG.jg || !m || Date.now() - S.liveAt < 300000) { return; }
-    S.liveAt = Date.now();
-    http('https://api.justgiving.com/' + CFG.jg + '/v1/fundraising/pages/' + m[1], { accept: 'application/json', wait: 8000 }).then(function (d) {
-      var amt = d ? parseFloat(d.grandTotalRaisedExcludingGiftAid) : NaN;
-      if (isFinite(amt) && amt >= 0) { S.live = { amt: amt }; paintPublic(); }
-    }, nothing);
-  }
   function paintPublic() {
     if (route.name === 'supporters') { paintSup(); }
     else if (route.name === 'today') {
@@ -3153,16 +3173,16 @@
   function supTop() {
     var t = realToday(), togo = diffDays(P.race, t), sum = S.sum, h = '';
     h += '<p class="sup-intro">' + esc(sum && sum.intro ? sum.intro : INTRO) + '</p>';
-    h += '<div class="laser"><div class="laser-in count-card">' +
+    h += laser(
       (togo > 0 ? '<span class="big" data-count="' + togo + '" data-ck="sp-togo">' + togo + '</span><span><strong>' + (togo === 1 ? 'day' : 'days') + ' to race day</strong></span>'
         : togo === 0 ? '<span class="big">Today</span><span><strong>Race day</strong></span>'
           : '<span class="big">Done</span><span><strong>Race day has been</strong></span>') +
-      '<span class="muted small">' + esc(fmtFull(P.race)) + ' · ' + esc(P.raceName) + '</span></div></div>';
-    if (sum && sum.jg) {
-      h += '<a class="btn donate" href="' + esc(sum.jg) + '" target="_blank" rel="noopener noreferrer">' + ic('heart', 22) + '<span>Donate on JustGiving<span class="vh"> (opens in a new tab)</span></span>' + ic('ext', 18) + '</a>';
+      '<span class="muted small">' + esc(fmtFull(P.race)) + ' · ' + esc(P.raceName) + '</span>', 'count-card');
+    var give = (sum && sum.jg) || jgClean(P.jgPage);
+    if (give) {
+      h += '<a class="btn donate" href="' + esc(give) + '" target="_blank" rel="noopener noreferrer">' + ic('heart', 22) + '<span>Donate on JustGiving<span class="vh"> (opens in a new tab)</span></span>' + ic('ext', 18) + '</a>';
     }
-    if (S.live) { h += '<p class="raised">Raised so far: <strong>' + esc(money(S.live.amt)) + '</strong> <span class="muted">(live from JustGiving)</span></p>'; }
-    else if (sum && sum.raised) { h += '<p class="raised">Raised so far: <strong>' + esc(money(sum.raised.amt)) + '</strong> <span class="muted">(updated ' + esc(dayMonth(sum.raised.date)) + ')</span></p>'; }
+    if (sum && sum.raised) { h += '<p class="raised">Raised so far: <strong>' + esc(money(sum.raised.amt)) + '</strong> <span class="muted">(updated ' + esc(dayMonth(sum.raised.date)) + ')</span></p>'; }
     return h;
   }
   function supErr() {
@@ -3452,7 +3472,7 @@
       '<p class="muted small" id="sync-line">' + esc(syncLine()) + '</p>' +
       '<button class="btn ghost" data-act="sync-now">Sync now</button>' +
       '<div class="rows">' +
-      '<button class="row" data-act="jg-url">' + ic('heart', 20) + '<span class="rl">JustGiving page<small>The Donate button on the supporter page opens it.</small></span><span class="rv ' + (s.jgUrl ? 'text' : 'empty') + '">' + (s.jgUrl ? esc(s.jgUrl.replace(/^https:\/\/(www\.)?/, '')) : 'Add') + '</span></button>' +
+      '<button class="row" data-act="jg-url">' + ic('heart', 20) + '<span class="rl">JustGiving page<small>The Donate button on the supporter page opens it.' + (s.jgUrl ? '' : ' This is your main page.') + '</small></span><span class="rv text">' + esc(jgPage().replace(/^https:\/\/(www\.)?/, '')) + '</span></button>' +
       '<button class="row" data-act="jg-total">' + ic('chart', 20) + '<span class="rl">Raised so far<small>' + (rs ? 'Updated ' + esc(dayMonth(rs.date)) + '. ' : '') + 'Type the total from your JustGiving page.</small></span><span class="rv' + (rs ? '' : ' empty') + '">' + (rs ? esc(money(rs.amt)) : 'Set') + '</span></button>' +
       '<button class="row" data-act="sup-intro">' + ic('pen', 20) + '<span class="rl">Words at the top of the supporter page<small>Leave it empty to use the standard words.</small></span><span class="rv empty">' + (s.intro ? 'Your words' : 'Standard') + '</span></button></div>' +
       '<div class="btn-row"><a class="btn ghost slim" href="#/supporters">See the supporter page</a><button class="btn ghost slim" data-act="sup-copy">' + ic('copy', 18) + 'Copy the link to share</button></div>' +
@@ -3618,6 +3638,7 @@
   function navigate() {
     var wanted = location.hash;
     route = parseHash();
+    laserT = Date.now();
     if (route.name === 'today' && wanted && wanted !== '#/' && wanted !== '#') {
       history.replaceState(null, '', location.pathname + location.search + '#/');
     }
@@ -3877,12 +3898,12 @@
       syncNow().then(function () { say(syncLine()); });
     },
     'jg-url': function () {
-      openField({ title: 'JustGiving page', label: 'Paste the address of your JustGiving page', type: 'url', mode: 'url', value: state.settings.jgUrl, max: 260, help: 'It starts with https://www.justgiving.com/. Leave it empty to hide the Donate button.', onOk: function (v, el) {
+      openField({ title: 'JustGiving page', label: 'Paste the address of your JustGiving page', type: 'url', mode: 'url', value: state.settings.jgUrl, max: 260, help: 'It starts with https://www.justgiving.com/. Leave it empty to use your main page, ' + P.jgPage.replace(/^https:\/\/(www\.)?/, '') + '.', onOk: function (v, el) {
         var u = v.split(/[?#]/)[0].replace(/^http:\/\//i, 'https://').replace(/^(www\.)?justgiving\.com/i, 'https://www.justgiving.com').replace(/\/+$/, '');
         if (v && !jgClean(u)) { return badField(el, 'That is not a JustGiving address. It should start with https://www.justgiving.com/'); }
         state.settings.jgUrl = v ? jgClean(u) : '';
         save();
-        flash('settings:sync', v ? 'JustGiving page saved. The Donate button opens it.' : 'JustGiving page removed. The Donate button is hidden.');
+        flash('settings:sync', v ? 'JustGiving page saved. The Donate button opens it.' : 'The Donate button opens your main JustGiving page again.');
       } });
     },
     'jg-total': function () {

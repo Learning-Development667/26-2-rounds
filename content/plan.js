@@ -1,6 +1,6 @@
 /* 26.2 Rounds: the training plan. Data only, no logic.
    Dates are worked out in js/scripts.js from the start date, the weekly
-   template, and the chemo, cancelled and away dates. Days run 0 = Monday
+   template. Days run 0 = Monday
    to 6 = Sunday. */
 var PLAN = {
   start: '2026-12-14',
@@ -91,16 +91,11 @@ var PLAN = {
     { id: 'retest2', name: 'Retest 2', dates: ['2027-03-12'] }
   ],
 
-  /* Pre-loaded dates. Mark edits these in the app. */
-  chemo: [
-    '2026-12-17',
-    '2027-01-06', '2027-01-13', '2027-01-20',
-    '2027-02-03', '2027-02-10', '2027-02-17',
-    '2027-03-03', '2027-03-10', '2027-03-17',
-    '2027-03-31',
-    '2027-04-07', '2027-04-14'
-  ],
-  away: [{ from: '2027-01-27', to: '2027-01-31' }],
+  /* Mark's chemo and away dates are private. They live only in his own saved log and his private
+     synced copy, never in this file. */
+
+  /* The Donate button opens this page unless Mark has put another one in Settings */
+  jgPage: 'https://www.justgiving.com/page/manchestermarathon2027-markbrown',
 
   text: {
     chemo: 'Chemo day. Rest, or 20 minutes of yoga if you feel good.',

@@ -9,7 +9,7 @@
 <title>26.2 Rounds</title>
 <meta name="description" content="26.2 Rounds: Mark Brown's training diary for the Manchester Marathon, in aid of Pancreatic Cancer UK.">
 <meta name="theme-color" content="#2E1A47">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.justgiving.com https://fonts.googleapis.com https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://fonts.googleapis.com https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="images/ribbon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -218,7 +218,7 @@ main { flex: 1; padding: 14px 16px 28px; }
 
 /* ---------- Hero card and laser border ---------- */
 .laser { position: relative; border-radius: 22px; padding: 3px; background: var(--pcuk); overflow: hidden; isolation: isolate; }
-.laser::before { content: ''; position: absolute; z-index: -1; left: 50%; top: 50%; width: var(--d, 900px); height: var(--d, 900px); margin: calc(var(--d, 900px) / -2) 0 0 calc(var(--d, 900px) / -2); background: conic-gradient(var(--pcuk), #D9C2FF 22%, var(--pcuk) 45%, #B98CFF 70%, var(--pcuk)); animation: laser 7s linear infinite; }
+.laser::before { content: ''; position: absolute; z-index: -1; left: 50%; top: 50%; width: var(--d, 900px); height: var(--d, 900px); margin: calc(var(--d, 900px) / -2) 0 0 calc(var(--d, 900px) / -2); background: conic-gradient(var(--pcuk), #D9C2FF 22%, var(--pcuk) 45%, #B98CFF 70%, var(--pcuk)); animation: laser 5s cubic-bezier(.45, 0, .25, 1) var(--ld, 0s) 1 both; }
 @keyframes laser { to { transform: rotate(360deg); } }
 .region:not(.open) .laser::before { animation: none; }
 body.tooling .laser::before { animation-play-state: paused; }
@@ -650,7 +650,7 @@ body.guest #gear { display: none; }
 <div id="tool" hidden></div>
 <div id="live" class="vh" aria-live="polite" role="status"></div>
 <noscript><p style="padding:24px">26.2 Rounds needs JavaScript switched on to work.</p></noscript>
-<script src="content/plan.js?v=0.4.4"></script>
-<script src="js/scripts.js?v=0.4.4"></script>
+<script src="content/plan.js?v=0.5.0"></script>
+<script src="js/scripts.js?v=0.5.0"></script>
 </body>
 </html>
