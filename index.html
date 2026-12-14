@@ -201,7 +201,7 @@ main { flex: 1; padding: 14px 16px 28px; }
 .region.open { background: var(--surface); }
 .region.open::before { content: ''; position: absolute; top: 0; left: 28px; right: 28px; height: 4px; border-radius: 0 0 4px 4px; background: var(--pcuk); }
 .region-h { font-family: var(--body); font-size: 1rem; }
-.region-h button { width: 100%; min-height: 64px; display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 16px; text-align: left; border-radius: 24px; }
+.region-h button, .region-hd { width: 100%; min-height: 64px; display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 16px; text-align: left; border-radius: 24px; }
 .region-h .ri { width: 40px; height: 40px; border-radius: 12px; background: var(--fill); color: var(--purple); display: grid; place-items: center; transition: background var(--t), color var(--t); }
 .region.open .ri { background: var(--purple); color: #FFFFFF; }
 .region-h .rg { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
@@ -332,8 +332,8 @@ button.row:active { transform: scale(.98); }
 .prog-line i { display: block; height: 100%; border-radius: 4px; background: var(--pcuk); transition: width 500ms cubic-bezier(.2, .7, .2, 1); }
 .kv { display: grid; gap: 0; border-top: 1px solid var(--line); }
 .kv > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
-.kv dt { color: var(--ink); flex: 0 1 46%; }
-.kv dd { flex: 1 1 54%; text-align: right; font-weight: 600; color: var(--deep); }
+.kv dt { color: var(--ink); flex: 1 1 7rem; min-width: 0; }
+.kv dd { flex: 1 1 8rem; min-width: 0; text-align: right; font-weight: 600; color: var(--deep); }
 .kv dd small { display: block; font-weight: 400; color: var(--muted); font-size: .9375rem; }
 
 /* ---------- Tools (full screen over the blurred screen) ---------- */
@@ -362,6 +362,7 @@ body.tooling #app { filter: blur(9px); }
 .key.del { background: var(--amber-fill); color: var(--amber); }
 .key.del:active { background: #EFD9A8; }
 .key.off { visibility: hidden; }
+.big-only { display: none; }
 .scale { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
 .scale.s11 { grid-template-columns: repeat(4, 1fr); }
 .scale .key[aria-pressed="true"] { background: var(--purple); color: #FFFFFF; }
@@ -417,15 +418,117 @@ body.tooling #app { filter: blur(9px); }
 .rnd-ctl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .tool-in textarea.short { min-height: 110px; }
 
-/* ---------- Wider screens ---------- */
-@media (min-width: 600px) {
-  main { padding: 20px 24px 36px; }
-  #app { box-shadow: 0 0 60px rgba(46, 26, 71, .08); }
+/* ---------- Pointer: a hover state on everything clickable. Nothing works by hover alone. ---------- */
+@media (hover: hover) {
+  .brand:hover { background: rgba(255, 255, 255, .10); }
+  .seg button:hover:not([aria-pressed="true"]) { background: #DCCDEF; }
+  .seg button[aria-pressed="true"]:hover { background: #4C2271; }
+  .day:hover, .cell:hover { background: var(--fill); }
+  .cell.is-focus:hover { background: #DCCDEF; }
+  .region-h button:hover .ri { background: var(--purple); color: #FFFFFF; }
+  .region-h button:hover .rt { text-decoration: underline; text-underline-offset: 4px; }
+  .face:hover, .val:hover, button.row:hover, a.row:hover { background: var(--fill); border-color: var(--purple); }
+  .pick:hover:not([aria-pressed="true"]), .chip:hover:not([aria-pressed="true"]) { background: var(--fill); border-color: var(--purple); }
+  .pick[aria-pressed="true"]:hover, .chip[aria-pressed="true"]:hover, .scale .key[aria-pressed="true"]:hover { background: #4C2271; }
+  .set.done .val:hover { background: #CBE6D4; }
+  .tick:hover:not([aria-pressed="true"]) { background: var(--fill); }
+  .tick[aria-pressed="true"]:hover { background: #175632; }
+  .chip-btn:hover { background: #DCCDEF; }
+  .key:hover { background: var(--fill); }
+  .key.del:hover { background: #EFD9A8; }
+  .tool-x:hover { background: var(--fill); }
+  .link-btn:hover { color: var(--deep); text-decoration-thickness: 2px; }
+  .ex-h:hover { background: var(--soft); }
+  .switch:hover .sw { box-shadow: 0 0 0 4px var(--fill); }
+  .check:hover input:not(:checked) { background: var(--fill); }
+  .btn.danger:hover { background: #8A1F23; }
+  .tm-go.running:hover { background: #1F1033; }
+  a:hover { color: var(--deep); }
+  .btn:hover, a.btn:hover { color: #FFFFFF; }
+  .btn.ghost:hover, a.btn.ghost:hover { color: var(--purple); }
+  .btn.quiet:hover { color: var(--deep); }
+  .btn.alert:hover { color: var(--red); }
 }
+
+/* ---------- Small phones ---------- */
 @media (max-width: 350px) {
   main { padding-left: 10px; padding-right: 10px; }
   .set { grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr) 52px; gap: 6px; }
   .faces, .picks { gap: 4px; grid-template-columns: repeat(auto-fit, minmax(2.9rem, 1fr)); }
+}
+
+/* ---------- Tablet and small laptop: 700 px and up (in em, so larger text keeps the phone layout) ---------- */
+@media (min-width: 43.75em) {
+  #app { max-width: 760px; box-shadow: 0 0 60px rgba(46, 26, 71, .08); }
+  main { padding: 24px 32px 40px; }
+  /* One header band: name on the left, the charity tile and Settings on the right */
+  header { display: flex; align-items: center; gap: 12px; background: var(--deep); padding: 10px 20px; padding-top: calc(10px + env(safe-area-inset-top)); }
+  .top { display: contents; }
+  .brand { order: 1; padding-right: 8px; }
+  .aid { order: 2; border: 0; border-radius: 14px; padding: 4px 12px; gap: 6px; }
+  .aid img { height: 40px; margin: 2px 4px; }
+  #gear { order: 3; }
+  .stack { margin-top: 24px; }
+  .region-h button, .region-hd { padding: 12px 20px 12px 22px; }
+  .region-pad { padding: 6px 24px 26px; gap: 16px; }
+  .strip { min-height: 140px; }
+  .focus-day { min-height: 140px; padding-top: 16px; }
+  .hist { margin: 0; padding: 12px 8px 8px; }
+  .cell { min-height: 74px; }
+  .foot p { max-width: none; }
+  .sticky-foot .foot-row { max-width: 560px; margin: 0 auto; }
+  /* Tools are a centred panel over the blurred screen, not edge to edge */
+  #tool { padding: 28px; background: rgba(46, 26, 71, .40); }
+  .tool-in { margin: auto; min-height: 0; max-width: 480px; background: var(--bg); border-radius: 28px; padding: 20px 24px 24px; box-shadow: 0 24px 80px rgba(46, 26, 71, .40); }
+  .tool-body { flex: none; }
+  /* In a panel the big digits are sized to the panel, not the window */
+  .rnd-time { font-size: min(7.5rem, 150px); }
+  .tm-d { font-size: min(5.5rem, 150px); }
+  .kp-d { font-size: min(4.5rem, 120px); }
+  .kp-d.cue { font-size: min(3.5rem, 80px); }
+  .big-only { display: inline-flex; }
+  p.big-only { display: block; text-align: center; }
+  /* The round timer can fill the window on a button press */
+  #tool.full { padding: 0; }
+  #tool.full .tool-in { max-width: none; width: 100%; min-height: 100%; border-radius: 0; box-shadow: none; padding: 24px max(24px, 6vw); }
+  #tool.full .tool-body { flex: 1; }
+  #tool.full .rnd { padding: 28px 20px; }
+  #tool.full .rnd-time { font-size: min(18rem, 38vh, 30vw); }
+  #tool.full .rnd-theme { font-size: 2.25rem; }
+  #tool.full .rnd-what { font-size: 1.25rem; max-width: 40ch; }
+}
+
+/* The round timer panel is wide enough for two columns from about 900 px */
+@media (min-width: 56.25em) {
+  .tool-in.tool-rounds { max-width: 920px; }
+  .tool-rounds .tool-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px 24px; align-items: center; align-content: center; }
+  .tool-rounds .rnd { grid-column: 1; grid-row: 1 / span 3; align-self: stretch; align-content: center; }
+  .tool-rounds .tool-body > :not(.rnd) { grid-column: 2; }
+  .tool-rounds .rnd-time { font-size: min(7.5rem, 170px); }
+  #tool.full .tool-in.tool-rounds { max-width: none; }
+}
+
+/* ---------- MacBook: 1100 px and up. Two panes on Today, two columns of cards elsewhere. ---------- */
+@media (min-width: 68.75em) {
+  #app { max-width: 1280px; }
+  header { padding-left: 40px; padding-right: 40px; }
+  main { padding: 28px 40px 48px; }
+  .today { display: grid; grid-template-columns: minmax(0, 9fr) minmax(0, 17fr); gap: 28px; align-items: start; }
+  .pane-l { background: var(--soft); border: 1px solid var(--line); border-radius: 24px; padding: 16px 18px 18px; }
+  .pane-l #histbar { margin-top: 18px; }
+  .focus-day .dn { font-size: 2.75rem; }
+  .stack { margin-top: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+  .stack .col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start; align-self: start; }
+  .stack .region, .stack .region:first-child, .stack .region:last-child { align-self: start; margin-top: 0; padding-bottom: 0; border-radius: 24px; border: 1px solid var(--line); box-shadow: 0 4px 18px rgba(46, 26, 71, .07); }
+  .region-h:focus-visible { outline-offset: -3px; border-radius: 24px; }
+  .region-pad { padding: 4px 20px 22px; }
+  .page { max-width: 1060px; margin: 0 auto; }
+  .page .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .page .cards > .note, .page .cards > [data-msg] { grid-column: 1 / -1; }
+  .page .cards > .card { align-self: start; }
+}
+@media (min-width: 68.75em) and (min-height: 50em) {
+  .pane-l { position: sticky; top: 20px; }
 }
 
 /* ---------- Reduced motion: no movement, instant or fade-only ---------- */
@@ -468,7 +571,7 @@ body.tooling #app { filter: blur(9px); }
 <div id="tool" hidden></div>
 <div id="live" class="vh" aria-live="polite" role="status"></div>
 <noscript><p style="padding:24px">26.2 Rounds needs JavaScript switched on to work.</p></noscript>
-<script src="content/plan.js?v=0.2.2"></script>
-<script src="js/scripts.js?v=0.2.2"></script>
+<script src="content/plan.js?v=0.3.0"></script>
+<script src="js/scripts.js?v=0.3.0"></script>
 </body>
 </html>

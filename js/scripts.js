@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.2.2';
+  var VERSION = '0.3.0';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 3;
@@ -886,7 +886,8 @@
     if (swap) { o.openerKey = tool.openerKey; if (tool.onClose) { tool.onClose(); } }
     else { o.openerKey = keyOf(document.activeElement); }
     tool = o;
-    host.innerHTML = '<div class="tool-in" role="dialog" aria-modal="true" aria-labelledby="tool-t">' +
+    host.classList.remove('full');
+    host.innerHTML = '<div class="tool-in' + (o.cls ? ' ' + o.cls : '') + '" role="dialog" aria-modal="true" aria-labelledby="tool-t">' +
       '<div class="tool-top"><h2 id="tool-t" tabindex="-1">' + esc(o.title) + '</h2>' +
       '<button class="tool-x" data-act="tool-x" aria-label="' + esc(o.xLabel || 'Close without saving') + '">' + ic('x', 26) + '</button></div>' +
       '<div class="tool-body">' + o.body + '</div>' +
@@ -906,7 +907,7 @@
     var t = tool, host = $('#tool');
     tool = null;
     if (t.onClose) { t.onClose(); }
-    host.hidden = true; host.innerHTML = '';
+    host.hidden = true; host.innerHTML = ''; host.classList.remove('full');
     document.body.classList.remove('tooling');
     $('#app').inert = false;
     if (!viaPop) { history.back(); }
@@ -1364,8 +1365,25 @@
       return true;
     }
     function hidden() { if (document.hidden) { pause('Paused while the app was hidden.'); } }
+    /* Full screen on a big screen: the panel fills the window, and the browser's own full screen is asked for where it exists */
+    function setFull(on) {
+      var host = $('#tool'), b = $('#rnd-full'), de = document.documentElement;
+      host.classList.toggle('full', on);
+      if (b) { b.setAttribute('aria-pressed', String(on)); b.lastChild.textContent = on ? 'Leave full screen' : 'Full screen'; }
+      /* Older Safari has its own names for these, and does not hand back a promise */
+      try {
+        var rq = de.requestFullscreen || de.webkitRequestFullscreen, ex = document.exitFullscreen || document.webkitExitFullscreen, pr = null;
+        if (on && rq && !fsEl()) { pr = rq.call(de); }
+        if (!on && fsEl() && ex) { pr = ex.call(document); }
+        if (pr && pr.catch) { pr.catch(function () { /* the panel still fills the window */ }); }
+      } catch (e) { /* fine */ }
+      say(on ? 'Full screen.' : 'Back to the panel.');
+    }
+    function fsEl() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+    function fsChange() { if (!fsEl() && $('#tool').classList.contains('full')) { setFull(false); } }
     openTool({
       title: cfg.shadow ? 'Shadow boxing rounds' : 'Bag of Cancer rounds',
+      cls: 'tool-rounds',
       xLabel: 'Close',
       okLabel: 'End early',
       body: '<div class="rnd" id="rnd" data-seg="ready"><p class="rnd-phase" id="rnd-phase"></p><p class="rnd-theme" id="rnd-theme"></p><p class="rnd-what" id="rnd-what"></p>' +
@@ -1376,10 +1394,28 @@
         '<div class="rnd-ctl" id="rnd-more"><button class="btn quiet" id="rnd-skip" data-act="rt-skip">Skip</button>' +
         '<button class="switch" role="switch" data-act="rt-sound" id="rnd-sound" aria-checked="' + !!state.settings.sound + '"><span class="sl">Bell sound<small>The screen shows every change as well.</small></span><span class="so">' + (state.settings.sound ? 'On' : 'Off') + '</span><span class="sw"></span></button>' +
         (navigator.wakeLock ? '' : '<p class="muted small">This phone may dim its screen. Tap the screen now and then to keep it awake.</p>') +
+        '<button class="btn quiet slim big-only" id="rnd-full" data-act="rt-full" aria-pressed="false">' + ic('grid', 20) + 'Full screen</button>' +
+        '<p class="muted small big-only">Space pauses and carries on. Esc closes and keeps your place.</p>' +
         '</div>',
-      onMount: function () { document.addEventListener('visibilitychange', hidden); paintSeg(); },
+      onMount: function () { document.addEventListener('visibilitychange', hidden); document.addEventListener('fullscreenchange', fsChange); document.addEventListener('webkitfullscreenchange', fsChange); paintSeg(); },
+      /* Space pauses and carries on, as on a video. A button that has the focus still gets its own Space. */
+      onKey: function (e) {
+        if (e.key !== ' ' && e.code !== 'Space') { return false; }
+        if (st.end || (e.target.closest && e.target.closest('button, a, input, textarea'))) { return false; }
+        if (e.repeat) { return true; }
+        tool.go();
+        return true;
+      },
+      full: function () { setFull(!$('#tool').classList.contains('full')); },
       onClose: function () {
         document.removeEventListener('visibilitychange', hidden);
+        document.removeEventListener('fullscreenchange', fsChange);
+        document.removeEventListener('webkitfullscreenchange', fsChange);
+        if ($('#tool').classList.contains('full')) { $('#tool').classList.remove('full'); }
+        try {
+          var ex2 = document.exitFullscreen || document.webkitExitFullscreen, pr2 = fsEl() && ex2 ? ex2.call(document) : null;
+          if (pr2 && pr2.catch) { pr2.catch(function () { /* fine */ }); }
+        } catch (e) { /* fine */ }
         if (st.t0) { st.acc = el(); st.t0 = null; put(); }
         clearInterval(iv); wk.stop(); audioHold(false);
       },
@@ -1448,6 +1484,10 @@
     if (!state.ui.focus || state.ui.focusOn !== t || !isIso(state.ui.focus)) { state.ui.focus = t; state.ui.focusOn = t; }
     state.ui.focus = state.ui.focus < r.lo ? r.lo : state.ui.focus > r.hi ? r.hi : state.ui.focus;
   }
+  /* MacBook and wider: the diary and History sit on the left, the four regions side by side on the right.
+     Measured in em so that larger text falls back to the single column. Matches the CSS. */
+  var WIDE = window.matchMedia ? window.matchMedia('(min-width: 68.75em)') : null;
+  function wide() { return !!(WIDE && WIDE.matches); }
   var REGIONS = [
     { id: 'session', name: 'Session', icon: 'dumbbell' },
     { id: 'feel', name: 'How I feel', icon: 'smile' },
@@ -1464,22 +1504,28 @@
     if (!storageOk) {
       h += '<div class="note warn banner">' + ic('info', 20) + '<div class="grow">This browser is not letting the app save. Anything you log will be lost when you close it. Check you are not in private browsing.</div></div>';
     }
-    h += '<section aria-label="Training diary"><div class="diary-bar"><p class="wk" id="wk"></p>' +
-      '<div class="seg" role="group" aria-label="Diary view">' +
-      '<button data-act="view" data-v="diary" aria-pressed="' + (state.ui.view === 'diary') + '">Days</button>' +
-      '<button data-act="view" data-v="history" aria-pressed="' + (state.ui.view === 'history') + '">' + ic('grid', 18) + 'History</button></div></div>' +
-      '<div id="histbar"></div><div id="diary" tabindex="-1"></div>' +
-      '<div class="diary-nav"><button class="btn quiet" data-act="step" data-n="-1" id="nav-prev">' + ic('chevL', 20) + '<span>Earlier</span></button>' +
+    var W = wide();
+    var nav = '<div class="diary-nav"><button class="btn quiet" data-act="step" data-n="-1" id="nav-prev">' + ic('chevL', 20) + '<span>Earlier</span></button>' +
       '<button class="btn quiet" data-act="goto-today">Today</button>' +
-      '<button class="btn quiet" data-act="step" data-n="1" id="nav-next"><span>Later</span>' + ic('chevR', 20) + '</button></div></section>';
-    h += '<div class="stack" id="stack">' + REGIONS.map(function (r) {
-      var open = state.ui.region === r.id;
+      '<button class="btn quiet" data-act="step" data-n="1" id="nav-next"><span>Later</span>' + ic('chevR', 20) + '</button></div>';
+    h += '<div class="today"><section class="pane-l" aria-label="Training diary"><div class="diary-bar"><p class="wk" id="wk"></p>' +
+      /* On a wide screen the days and History are both on show, so there is nothing to switch */
+      (W ? '' : '<div class="seg" role="group" aria-label="Diary view">' +
+        '<button data-act="view" data-v="diary" aria-pressed="' + (state.ui.view === 'diary') + '">Days</button>' +
+        '<button data-act="view" data-v="history" aria-pressed="' + (state.ui.view === 'history') + '">' + ic('grid', 18) + 'History</button></div>') + '</div>' +
+      (W ? '<div id="diary" tabindex="-1"></div>' + nav + '<div id="histbar"></div><div id="hist2" tabindex="-1"></div>'
+        : '<div id="histbar"></div><div id="diary" tabindex="-1"></div>' + nav) + '</section>';
+    var regs = REGIONS.map(function (r) {
+      var open = W || state.ui.region === r.id;
+      var inner = '<span class="ri">' + ic(r.icon, 22) + '</span><span class="rg"><span class="rt" id="rt-' + r.id + '">' + r.name + '</span>' +
+        '<span class="slice" id="sl-' + r.id + '"></span></span>';
       return '<section class="region' + (open ? ' open' : '') + '" id="rg-' + r.id + '" aria-labelledby="rt-' + r.id + '">' +
-        '<h3 class="region-h"><button data-act="region" data-r="' + r.id + '" aria-expanded="' + open + '" aria-controls="rb-' + r.id + '">' +
-        '<span class="ri">' + ic(r.icon, 22) + '</span><span class="rg"><span class="rt" id="rt-' + r.id + '">' + r.name + '</span>' +
-        '<span class="slice" id="sl-' + r.id + '"></span></span><span class="chev">' + ic('chevD', 20) + '</span></button></h3>' +
+        (W ? '<h3 class="region-h" tabindex="-1"><span class="region-hd">' + inner + '</span></h3>'
+          : '<h3 class="region-h"><button data-act="region" data-r="' + r.id + '" aria-expanded="' + open + '" aria-controls="rb-' + r.id + '">' + inner + '<span class="chev">' + ic('chevD', 20) + '</span></button></h3>') +
         '<div class="region-body" id="rb-' + r.id + '"><div class="region-in"><div class="region-pad" id="rp-' + r.id + '"></div></div></div></section>';
-    }).join('') + '</div>';
+    });
+    /* Wide: two columns, read down each one. Session and How I feel, then Progress and Supporters. */
+    h += '<div class="stack" id="stack">' + (W ? '<div class="col">' + regs[0] + regs[1] + '</div><div class="col">' + regs[2] + regs[3] + '</div>' : regs.join('')) + '</div></div>';
     return h;
   }
   function afterToday() {
@@ -1527,7 +1573,8 @@
   function paintDiary(dir) {
     var host = $('#diary');
     if (!host) { return; }
-    var f = state.ui.focus, hadFocus = host.contains(document.activeElement), hist = state.ui.view === 'history', i, n, h = '';
+    var W = wide(), h2 = $('#hist2'), had2 = !!h2 && h2.contains(document.activeElement);
+    var f = state.ui.focus, hadFocus = host.contains(document.activeElement), hist = !W && state.ui.view === 'history', i, n, h = '';
     if (hist) { h = historyHtml(); }
     else {
       n = sideCount();
@@ -1543,7 +1590,11 @@
     if (dir && host.firstChild) { host.firstChild.classList.add(dir > 0 ? 'slide-l' : 'slide-r'); }
     var p = dayPlan(f);
     $('#wk').textContent = p.week != null ? 'Week ' + p.week + (p.repeat ? ', again' : '') + ' · ' + P.phases[p.phase].name : (p.kind === 'before' ? 'Starts ' + fmtDay(P.start) : 'Plan finished');
-    $('#histbar').innerHTML = hist ? '<div class="diary-bar"><p class="wk">' + esc(histRangeText()) + '</p><div class="seg" role="group" aria-label="Days shown">' + [7, 14, 21].map(function (k) {
+    if (h2) {
+      h2.innerHTML = historyHtml();
+      if (had2) { ($('.cell.is-focus', h2) || h2).focus({ preventScroll: true }); }
+    }
+    $('#histbar').innerHTML = hist || W ? '<div class="diary-bar"><p class="wk">' + esc(histRangeText()) + '</p><div class="seg" role="group" aria-label="Days shown">' + [7, 14, 21].map(function (k) {
       return '<button data-act="histn" data-n="' + k + '" aria-pressed="' + (state.ui.histN === k) + '" aria-label="' + k + ' days">' + k + '</button>';
     }).join('') + '</div></div>' : '';
     $$('[data-act="view"]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.v === state.ui.view)); });
@@ -1572,12 +1623,16 @@
     return true;
   }
   function stepDay(n) {
-    var r = range(), step = state.ui.view === 'history' ? n * 7 : n, to = addDays(state.ui.focus, step);
+    var r = range(), step = !wide() && state.ui.view === 'history' ? n * 7 : n, to = addDays(state.ui.focus, step);
     to = to < r.lo ? r.lo : to > r.hi ? r.hi : to;
     return setFocusDay(to, n);
   }
+  function stepDayKey(n) {
+    var r = range(), to = addDays(state.ui.focus, n);
+    setFocusDay(to < r.lo ? r.lo : to > r.hi ? r.hi : to, n);
+  }
   function setView(v) {
-    if (state.ui.view === v) { return; }
+    if (state.ui.view === v || wide()) { return; }
     state.ui.view = v; save();
     paintDiary();
     say(v === 'history' ? 'History view.' : 'Days view.');
@@ -1613,7 +1668,7 @@
       var dx = e.clientX - d.x, was = d;
       d = null;
       if (was.ax === 'x' && e.type === 'pointerup' && Math.abs(dx) > 24) {
-        var steps = state.ui.view === 'history' ? 1 : Math.max(1, Math.round(Math.abs(dx) / 54));
+        var steps = !wide() && state.ui.view === 'history' ? 1 : Math.max(1, Math.round(Math.abs(dx) / 54));
         if (!stepDay(dx < 0 ? steps : -steps) && host.firstChild) { host.firstChild.style.transform = ''; }
       } else if (host.firstChild) { host.firstChild.style.transform = ''; }
     }
@@ -1628,16 +1683,21 @@
       wheelAt = now; wheelAcc += e.deltaX;
       if (Math.abs(wheelAcc) > 60) { stepDay(wheelAcc > 0 ? 1 : -1); wheelAcc = 0; }
     }, { passive: false });
-    host.addEventListener('keydown', function (e) {
-      var hist = state.ui.view === 'history', n = 0;
+    function keys(e, hist) {
+      var n = 0;
+      if (e.ctrlKey || e.metaKey || e.altKey) { return; }
       if (e.key === 'ArrowLeft') { n = -1; } else if (e.key === 'ArrowRight') { n = 1; }
       else if (hist && e.key === 'ArrowUp') { n = -7; } else if (hist && e.key === 'ArrowDown') { n = 7; }
-      else if (e.key === 'Home') { e.preventDefault(); setFocusDay(today()); return; }
+      else if (e.key === 'Home') { e.preventDefault(); e.stopPropagation(); setFocusDay(today()); return; }
       if (!n) { return; }
-      e.preventDefault();
+      e.preventDefault(); e.stopPropagation();
       var r = range(), to = addDays(state.ui.focus, n);
       setFocusDay(to < r.lo ? r.lo : to > r.hi ? r.hi : to, n);
-    });
+    }
+    host.addEventListener('keydown', function (e) { keys(e, !wide() && state.ui.view === 'history'); });
+    /* On a wide screen the History grid sits under the days, with its own up and down */
+    var h2 = $('#hist2');
+    if (h2) { h2.addEventListener('keydown', function (e) { keys(e, true); }); }
   }
 
   /* ----- The four regions ----- */
@@ -1660,6 +1720,13 @@
     set('supporters', 'No comments yet');
   }
   function openRegion(id) {
+    if (wide()) {
+      /* All four are on show already: just go to it */
+      state.ui.region = id; save();
+      var hd = $('#rg-' + id + ' .region-h');
+      if (hd) { hd.focus(); }
+      return;
+    }
     state.ui.region = id; save();
     REGIONS.forEach(function (r) {
       var sec = $('#rg-' + r.id), on = r.id === id;
@@ -2191,7 +2258,7 @@
     else if (route.name === 'test') { h = viewTest(route.id); title = testDef(route.id).name + ' · 26.2 Rounds'; }
     else if (route.name === 'settings') { h = viewSettings(); title = 'Settings · 26.2 Rounds'; }
     else { h = viewToday(); }
-    m.innerHTML = '<div class="' + (animate ? 'screen' : '') + '">' + h + '</div>';
+    m.innerHTML = '<div class="' + (animate ? 'screen ' : '') + (route.name === 'today' ? 'home' : 'page') + '">' + h + '</div>';
     document.title = title;
     if (route.name === 'today') { afterToday(); } else { stagger(m); countUp(m); fillRings(m); }
   }
@@ -2388,6 +2455,7 @@
     'rt-sound': function () { tool.sound(); },
     'rt-back': function () { tool.back(); },
     'rt-again': function () { tool.again(); },
+    'rt-full': function () { tool.full(); },
     'go-up': function (el) {
       var x = exRef(el), kg = +el.dataset.kg;
       if (!x.e || !(kg > 0)) { return; }
@@ -2594,7 +2662,15 @@
     if (el && el.dataset && el.dataset.act === 'warm') { A.warm(el); }
   });
   document.addEventListener('keydown', function (e) {
-    if (!tool) { return; }
+    if (!tool) {
+      /* Left and right move the diary from anywhere on Today, unless something is being typed or picked */
+      if (route.name === 'today' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
+          !(e.target.closest && e.target.closest('input, textarea, select, [contenteditable]'))) {
+        e.preventDefault();
+        stepDayKey(e.key === 'ArrowLeft' ? -1 : 1);
+      }
+      return;
+    }
     if (e.key === 'Escape') { e.preventDefault(); toolX(); return; }
     if (e.key === 'Tab') {
       tool.tabbed = true;
@@ -2615,9 +2691,10 @@
     if (f) { f(); }
   });
   window.addEventListener('hashchange', function () { if (tool) { closeTool(true); } navigate(); });
-  var resizeT = null, lastW = window.innerWidth;
+  var resizeT = null, lastW = window.innerWidth, wasWide = wide();
   window.addEventListener('resize', function () {
     footPad();
+    if (wide() !== wasWide) { wasWide = wide(); lastW = window.innerWidth; if (!tool) { refresh(); } return; }
     if (window.innerWidth === lastW) { return; }
     lastW = window.innerWidth;
     clearTimeout(resizeT);
