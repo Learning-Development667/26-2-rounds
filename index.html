@@ -491,6 +491,8 @@ body.tooling #app { filter: blur(9px); }
   p.big-only { display: block; text-align: center; }
   /* The round timer can fill the window on a button press */
   #tool.full { padding: 0; }
+  /* Nothing of the page shows behind a full screen timer, so it is not blurred on every tick */
+  body:has(#tool.full) #app { filter: none; }
   #tool.full .tool-in { max-width: none; width: 100%; min-height: 100%; border-radius: 0; box-shadow: none; padding: 24px max(24px, 6vw); }
   #tool.full .tool-body { flex: 1; }
   #tool.full .rnd { padding: 28px 20px; }
@@ -572,7 +574,7 @@ body.tooling #app { filter: blur(9px); }
 <div id="tool" hidden></div>
 <div id="live" class="vh" aria-live="polite" role="status"></div>
 <noscript><p style="padding:24px">26.2 Rounds needs JavaScript switched on to work.</p></noscript>
-<script src="content/plan.js?v=0.3.1"></script>
-<script src="js/scripts.js?v=0.3.1"></script>
+<script src="content/plan.js?v=0.3.2"></script>
+<script src="js/scripts.js?v=0.3.2"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.3.1';
+  var VERSION = '0.3.2';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 3;
@@ -2704,25 +2704,24 @@
   window.addEventListener('resize', function () {
     footPad();
     if (wide() !== wasWide) {
-      wasWide = wide(); lastW = window.innerWidth;
-      if (!tool) {
+      wasWide = wide();
+      /* Only Today is laid out differently on a wide screen, so only Today is drawn again */
+      if (!tool && route.name === 'today') {
         /* Keep the card in use open, and the focus on something, when the layout changes */
-        var fa = document.activeElement, onToday = route.name === 'today', had = !!fa && fa !== document.body && $('#main').contains(fa);
-        var sec = onToday && had && fa.closest ? fa.closest('.region') : null, rid = sec ? sec.id.slice(3) : null;
+        var fa = document.activeElement, had = !!fa && fa !== document.body && $('#main').contains(fa);
+        var sec = had && fa.closest ? fa.closest('.region') : null, rid = sec ? sec.id.slice(3) : null;
         if (rid && !wasWide) { state.ui.region = rid; save(); }
         refresh();
         fa = document.activeElement;
         if (had && (!fa || fa === document.body)) {
-          var to = rid ? ($('#rg-' + rid + ' .region-h[tabindex]') || $('#rg-' + rid + ' .region-h button')) : onToday ? ($('#diary .focus-day') || $('#diary .cell.is-focus')) : null;
-          to = to || $('#main h2');
+          var to = (rid ? ($('#rg-' + rid + ' .region-h[tabindex]') || $('#rg-' + rid + ' .region-h button')) : ($('#diary .focus-day') || $('#diary .cell.is-focus'))) || $('#main h2');
           if (to) { to.focus({ preventScroll: true }); }
           fa = document.activeElement;
         }
         if (fa && fa !== document.body) { fa.scrollIntoView({ block: 'nearest' }); }
       }
-      return;
-    }
-    if (window.innerWidth === lastW) { return; }
+    } else if (window.innerWidth === lastW) { return; }
+    /* The diary is measured again once the new width has settled */
     lastW = window.innerWidth;
     clearTimeout(resizeT);
     resizeT = setTimeout(function () { if (route.name === 'today' && !tool) { paintDiary(); } }, 150);
