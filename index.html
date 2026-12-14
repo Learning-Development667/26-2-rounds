@@ -247,6 +247,7 @@ body.tooling .laser::before { animation-play-state: paused; }
 .entries { display: grid; gap: 10px; }
 .entry { border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; background: var(--soft); display: grid; gap: 6px; }
 .entry-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 600; color: var(--deep); }
+.entry-h > span { min-width: 0; overflow-wrap: anywhere; }
 .entry-h .when { color: var(--muted); font-weight: 500; font-size: .9375rem; margin-left: auto; }
 .tag { display: inline-flex; align-items: center; gap: 5px; font-size: .9375rem; font-weight: 600; color: var(--muted); }
 .entry p { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -458,9 +459,10 @@ body.tooling #app { filter: blur(9px); }
 .cform .field-l small { font-variant-numeric: tabular-nums; }
 .cform input[type="text"], .cform textarea, .ph-box input[type="text"] { width: 100%; border: 2px solid var(--purple); border-radius: 16px; padding: 12px 14px; background: var(--surface); font-size: 1.0625rem; min-height: 54px; }
 .cform textarea { min-height: 128px; resize: vertical; line-height: 1.5; display: block; }
-.cform [aria-invalid="true"] { border-color: var(--red); background: #FFF8F8; }
+.cform input[aria-invalid="true"], .cform textarea[aria-invalid="true"] { border-color: var(--red); background: #FFF8F8; }
 .ferr { color: var(--red); font-weight: 600; font-size: .9375rem; margin-top: 4px; }
-.ferr:empty, .cstat:empty, .cheer-e:empty { display: none; }
+.ferr:empty { display: none; }
+.cstat:empty { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .cstat { border-radius: 14px; padding: 12px 14px; background: var(--fill); color: var(--deep); font-weight: 500; }
 .cstat.ok { background: var(--done-fill); color: #14502E; }
 .cstat.warn { background: var(--amber-fill); color: #5E3D00; }
@@ -470,12 +472,12 @@ body.tooling #app { filter: blur(9px); }
 .sup-a, .sup-b { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; align-self: start; min-width: 0; }
 .sup-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .sup-hero h2 { font-family: var(--head); font-size: 1.75rem; line-height: 1.15; color: var(--deep); overflow-wrap: anywhere; }
-.sup-intro { font-size: 1.0625rem; }
+.sup-intro { font-size: 1.0625rem; overflow-wrap: anywhere; }
 .raised { font-size: 1.0625rem; text-align: center; }
 .raised strong { font-family: var(--head); font-size: 1.5rem; color: var(--pcuk); font-variant-numeric: tabular-nums; }
-.wk { display: grid; gap: 6px; }
-.wk li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-radius: 14px; background: var(--soft); border: 1px solid var(--line); min-height: 48px; }
-.wk li.now { border: 2px solid var(--purple); padding: 9px 13px; }
+.wk-list { display: grid; gap: 6px; }
+.wk-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-radius: 14px; background: var(--soft); border: 1px solid var(--line); min-height: 48px; }
+.wk-list li.now { border: 2px solid var(--purple); padding: 9px 13px; }
 .wk-d { font-weight: 600; color: var(--deep); min-width: 4.2em; }
 .wk-t { flex: 1 1 8rem; min-width: 0; }
 .bars { display: grid; gap: 12px; }
@@ -506,6 +508,7 @@ body.tooling #app { filter: blur(9px); }
 .ph-prev { max-width: 100%; max-height: 240px; border-radius: 14px; justify-self: start; }
 .entry-acts { display: flex; flex-wrap: wrap; gap: 0 18px; }
 .tag.shared { color: var(--done); }
+.note .grow, p.tag { min-width: 0; overflow-wrap: anywhere; }
 body.guest #gear { display: none; }
 @media (hover: hover) {
   .cheer:hover { background: var(--fill); }
@@ -647,7 +650,7 @@ body.guest #gear { display: none; }
 <div id="tool" hidden></div>
 <div id="live" class="vh" aria-live="polite" role="status"></div>
 <noscript><p style="padding:24px">26.2 Rounds needs JavaScript switched on to work.</p></noscript>
-<script src="content/plan.js?v=0.4.1"></script>
-<script src="js/scripts.js?v=0.4.1"></script>
+<script src="content/plan.js?v=0.4.2"></script>
+<script src="js/scripts.js?v=0.4.2"></script>
 </body>
 </html>

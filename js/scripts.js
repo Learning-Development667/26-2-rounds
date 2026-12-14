@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.4.1';
+  var VERSION = '0.4.2';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 4;
@@ -752,7 +752,7 @@
   }
   function settle() {
     var n = $('#main [data-msg]'), a = document.activeElement;
-    if (!n || tool) { return; }
+    if (!n || tool || getComputedStyle(n).visibility === 'hidden') { return; }
     if (!inView(n)) { n.scrollIntoView({ block: 'nearest' }); }
     if (a && a !== document.body && $('#main').contains(a)) {
       if (inView(a)) { return; }
@@ -770,7 +770,7 @@
     var f = $('#main .sticky-foot');
     document.documentElement.style.scrollPaddingBottom = f ? (f.offsetHeight + 12) + 'px' : '24px';
   }
-  function flash(r, text, kind, icon) { T.msg = { r: r, text: text, kind: kind || '', icon: icon || '' }; say(text); }
+  function flash(r, text, kind, icon) { $$('#main [data-msg]').forEach(function (m) { m.remove(); }); T.msg = { r: r, text: text, kind: kind || '', icon: icon || '' }; say(text); }
   /* Writing the same text again still costs a redraw, so only write a change */
   function setText(el, text) { if (el && el.textContent !== text) { el.textContent = text; } }
   function buzz(pattern) { if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch (e) { /* not allowed, fine */ } } }
@@ -1891,16 +1891,16 @@
     if (!list.length) { h += '<p class="muted">Your diary entries will appear here.</p>'; }
     else {
       h += '<ul class="entries">' + list.map(function (e) {
-        var conf = T.confirm === 'entry:' + e.id;
+        var conf = T.confirm === 'entry:' + e.id, when = (e.date === t ? 'today' : esc(fmtDay(e.date))) + ', ' + esc(e.time);
         return '<li class="entry" data-sid="entry:' + esc(e.id) + '"><div class="entry-h">' + face(e.feeling, 22) + '<span>' + FEEL[e.feeling - 1] + '</span>' +
           (e.energy ? '<span class="tag">Energy ' + esc(e.energy) + '</span>' : '') +
           (e.shared ? '<span class="tag shared">' + ic('people', 15) + 'Shared with supporters</span>' + (S.cheers[e.id] ? '<span class="tag">' + ic('heart', 15) + S.cheers[e.id] + (S.cheers[e.id] === 1 ? ' cheer' : ' cheers') + '</span>' : '') : '<span class="tag">' + ic('lock', 15) + 'Private</span>') +
           '<span class="when">' + (e.date === t ? 'Today' : esc(fmtDay(e.date))) + ', ' + esc(e.time) + '</span></div>' +
           (e.text ? '<p>' + esc(e.text) + '</p>' : '') +
           (e.photo ? '<div class="ph thumb" data-lp="' + esc(e.photo) + '" data-alt="' + esc(e.alt || 'Photo with this entry') + '"></div>' : '') +
-          (conf ? '<div class="btn-row" role="group" aria-label="Delete this entry?' + (e.shared ? ' It comes off the supporter page too.' : '') + '"><button class="btn slim danger" data-act="entry-del" data-id="' + esc(e.id) + '">Delete it</button><button class="btn slim quiet" data-act="entry-keep" data-id="' + esc(e.id) + '">Keep it</button></div>'
-            : '<div class="entry-acts">' + (mineToShare ? '<button class="link-btn small" data-act="entry-share" data-id="' + esc(e.id) + '">' + (e.shared ? 'Stop sharing' : 'Share with supporters') + '</button>' : '') +
-              '<button class="link-btn small" data-act="entry-ask" data-id="' + esc(e.id) + '">Delete</button></div>') + '</li>';
+          (conf ? '<div class="btn-row" role="group" aria-labelledby="cq"><p class="small" id="cq" style="flex-basis:100%">Delete this entry?' + (e.shared ? ' It comes off the supporter page too.' : '') + '</p><button class="btn slim danger" data-act="entry-del" data-id="' + esc(e.id) + '">Delete it</button><button class="btn slim quiet" data-act="entry-keep" data-id="' + esc(e.id) + '">Keep it</button></div>'
+            : '<div class="entry-acts">' + (mineToShare ? '<button class="link-btn small" data-act="entry-share" data-id="' + esc(e.id) + '" aria-label="' + (e.shared ? 'Stop sharing' : 'Share with supporters') + ': entry from ' + when + '">' + (e.shared ? 'Stop sharing' : 'Share with supporters') + '</button>' : '') +
+              '<button class="link-btn small" data-act="entry-ask" data-id="' + esc(e.id) + '" aria-label="Delete: entry from ' + when + '">Delete</button></div>') + '</li>';
       }).join('') + '</ul>';
     }
     return h;
@@ -2265,15 +2265,15 @@
       (sl.length ? '<ul class="entries">' + sl.map(function (e) {
         return '<li class="entry"><div class="entry-h">' + ic('alert', 20) + '<span>' + esc(e.what || 'Session') + '</span><span class="when">' + esc(fmtDay(e.date)) + ', ' + esc(e.time) + '</span></div>' +
           '<p>Stopped early' + (e.why ? ': ' + esc(stopWord(e.why).toLowerCase()) : '') + '.' + (e.note ? ' ' + esc(e.note) : '') + '</p>' +
-          (T.confirm === 'safe:' + e.id ? '<div class="btn-row" role="group" aria-label="Delete this entry from the safety log?"><button class="btn slim danger" data-act="safe-del" data-id="' + esc(e.id) + '">Delete it</button><button class="btn slim quiet" data-act="safe-keep" data-id="' + esc(e.id) + '">Keep it</button></div>'
+          (T.confirm === 'safe:' + e.id ? '<div class="btn-row" role="group" aria-labelledby="cq"><p class="small" id="cq" style="flex-basis:100%">Delete this entry from the safety log?</p><button class="btn slim danger" data-act="safe-del" data-id="' + esc(e.id) + '">Delete it</button><button class="btn slim quiet" data-act="safe-keep" data-id="' + esc(e.id) + '">Keep it</button></div>'
             : '<button class="link-btn small" data-act="safe-ask" data-id="' + esc(e.id) + '" aria-label="Delete the entry for ' + esc(fmtDay(e.date)) + ', ' + esc(e.time) + '">Delete</button>') + '</li>';
       }).join('') + '</ul>' : '<p class="muted">Sessions you stop from the "Something\'s not right" card will appear here.</p>') + '</div></div>';
     h += syncCard();
     var synced = isOwner();
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Your data</h3><p class="muted small">' + (synced ? 'Saved on this device and copied to your own private space in Firebase. Supporters only see what you choose to share.' : 'Everything is saved on this device only.') + '</p>' + sm('data') +
       (T.confirm === 'clear' ? '<div class="note warn"><div class="grow" role="group" aria-labelledby="cf-l"><span id="cf-l">Clear every session, test and diary entry' + (synced ? '' : ' on this device') + '? This cannot be undone.</span>' +
-        (synced ? '<p class="small" style="margin-top:8px">This device only: signs you out here and leaves your synced copy alone. Everywhere: also empties your synced copy and the supporter page. Comments stay.</p>' : '') +
-        '<div class="btn-row" style="margin-top:10px">' + (synced ? '<button class="btn slim danger" data-act="clear-dev">This device only</button><button class="btn slim danger" data-act="clear-all">Everywhere</button>' : '<button class="btn slim danger" data-act="clear-yes">Clear it all</button>') +
+        (synced ? '<p class="small" id="cf-d" style="margin-top:8px">This device only: signs you out here and leaves your synced copy alone. Everywhere: also empties your synced copy and the supporter page. Comments stay.</p>' : '') +
+        '<div class="btn-row" style="margin-top:10px">' + (synced ? '<button class="btn slim danger" data-act="clear-dev" aria-describedby="cf-d">This device only</button><button class="btn slim danger" data-act="clear-all" aria-describedby="cf-d">Everywhere</button>' : '<button class="btn slim danger" data-act="clear-yes">Clear it all</button>') +
         '<button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
         : '<button class="btn ghost" data-act="clear-ask">Clear all data</button>') + '</div></div>';
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">About</h3><p>26.2 Rounds, version ' + VERSION + '.</p><p class="muted small">This app records what happened. It is not medical advice. If you are worried, call 111 or your chemo helpline.</p></div></div>';
@@ -2505,10 +2505,10 @@
     if (!tool) { refresh(); settle(); }
   }
   function tryLink(email, code) {
-    SY.busyLink = true;
+    SY.busyLink = 'Signing in...';
     return finishLink(email, code).then(afterSignIn, function (e) {
       flash('settings:sync', signErr(e), 'warn');
-    }).then(function () { SY.busyLink = false; if (!tool) { refresh(); settle(); } });
+    }).then(function () { SY.busyLink = ''; if (!tool) { refresh(); settle(); } });
   }
 
   /* ----- Photos. Kept in the browser's own database, not in the main save, because they are big. ----- */
@@ -3010,9 +3010,9 @@
     h += '<div class="stats"><div class="stat"><span class="big" data-count="' + sum.done + '" data-ck="sp-done">' + sum.done + '</span><span class="lab">Sessions completed</span></div>' +
       (sum.days.length ? '<div class="stat">' + ring(sum.wk.done, sum.wk.planned, sum.wk.done + ' of ' + sum.wk.planned + ' sessions done this week') + '<span class="lab">Sessions this week</span></div>' : '') + '</div>';
     if (sum.days.length) {
-      h += '<div><h4 class="sub-h">This week</h4><ul class="wk">' + sum.days.map(function (d) {
+      h += '<div><h4 class="sub-h">This week</h4><ul class="wk-list">' + sum.days.map(function (d) {
         return '<li' + (d.d === t ? ' class="now"' : '') + '><span class="wk-d">' + WD3[dow(d.d)] + ' ' + toDate(d.d).getUTCDate() + '</span><span class="wk-t">' + esc(d.t) + '</span>' +
-          (d.done ? '<span class="status st-done">' + ic('tick', 16) + 'Done</span>' : d.d === t ? '<span class="tag">Today</span>' : '') + '</li>';
+          (d.d === t ? '<span class="tag">Today</span>' : '') + (d.done ? '<span class="status st-done">' + ic('tick', 16) + 'Done</span>' : '') + '</li>';
       }).join('') + '</ul></div>';
     }
     h += '<div><h4 class="sub-h">Long pushes</h4>';
@@ -3072,9 +3072,9 @@
     return '<form class="cform" data-form="comment" novalidate>' +
       '<div class="hp" aria-hidden="true"><label>Leave this box empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>' +
       '<div><div class="field-l"><label for="cm-name">Your name</label><small id="cm-name-n">' + c.name.length + ' of 40</small></div>' +
-      '<input id="cm-name" data-act="cm-name" name="name" type="text" maxlength="40" autocomplete="name" value="' + esc(c.name) + '" aria-describedby="cm-name-n cm-name-e"><p class="ferr" id="cm-name-e"></p></div>' +
+      '<input id="cm-name" data-act="cm-name" name="name" type="text" maxlength="40" autocomplete="name" aria-required="true" value="' + esc(c.name) + '" aria-describedby="cm-name-n cm-name-e"><p class="ferr" id="cm-name-e"></p></div>' +
       '<div><div class="field-l"><label for="cm-msg">Your message</label><small id="cm-msg-n">' + c.message.length + ' of 500</small></div>' +
-      '<textarea id="cm-msg" data-act="cm-msg" name="message" maxlength="500" rows="4" aria-describedby="cm-msg-n cm-msg-e">' + esc(c.message) + '</textarea><p class="ferr" id="cm-msg-e"></p></div>' +
+      '<textarea id="cm-msg" data-act="cm-msg" name="message" maxlength="500" rows="4" aria-required="true" aria-describedby="cm-msg-n cm-msg-e">' + esc(c.message) + '</textarea><p class="ferr" id="cm-msg-e"></p></div>' +
       '<p class="cstat" id="cm-stat" role="status"></p>' +
       '<button class="btn" type="submit" id="cm-go">Post comment</button>' +
       '<p class="muted small">Anyone who opens this page can see your name and message. Mark can remove comments.</p></form>';
@@ -3091,6 +3091,16 @@
       if (key) { focusKey(key, host); }
     });
     watchLasers(); watchPhotos();
+    /* After Show more: put the focus on the first new item and say how many came */
+    if (T.more && !S.busy) {
+      var its = $$(m[T.more.k][0] + ' .entry'), first = its[T.more.n], got = its.length - T.more.n, at = document.activeElement;
+      if (first) {
+        /* Not if the person has already moved on to something else, such as typing a comment */
+        if (!at || at === document.body || /^sup-more/.test(at.dataset.act || '')) { first.tabIndex = -1; first.focus(); }
+        say(got + (T.more.k === 'feed' ? (got === 1 ? ' earlier update' : ' earlier updates') : (got === 1 ? ' more comment' : ' more comments')) + ' loaded.');
+      }
+      T.more = null;
+    }
   }
   var phIO = null;
   function watchPhotos() {
@@ -3204,7 +3214,7 @@
     var conf = T.confirm === 'cm:' + c.id, who = esc(c.name);
     return '<li class="entry" data-sid="ocm:' + esc(c.id) + '"><div class="entry-h"><span>' + who + '</span>' + (hid ? '<span class="tag">' + ic('lock', 15) + 'Hidden</span>' : '') +
       '<span class="when">' + esc(c.at ? cap(fmtStamp(c.at)) : '') + '</span></div><p>' + esc(c.message) + '</p>' +
-      (conf ? '<div class="btn-row" role="group" aria-label="Delete this comment for good?"><button class="btn slim danger" data-act="cm-del" data-id="' + esc(c.id) + '"' + (hid ? ' data-h="1"' : '') + '>Delete it</button><button class="btn slim quiet" data-act="cm-keep" data-id="' + esc(c.id) + '"' + (hid ? ' data-h="1"' : '') + '>Keep it</button></div>'
+      (conf ? '<div class="btn-row" role="group" aria-labelledby="cq"><p class="small" id="cq" style="flex-basis:100%">Delete this comment for good?</p><button class="btn slim danger" data-act="cm-del" data-id="' + esc(c.id) + '"' + (hid ? ' data-h="1"' : '') + '>Delete it</button><button class="btn slim quiet" data-act="cm-keep" data-id="' + esc(c.id) + '"' + (hid ? ' data-h="1"' : '') + '>Keep it</button></div>'
         : '<div class="btn-row"><button class="btn slim ghost" data-act="' + (hid ? 'cm-show' : 'cm-hide') + '" data-id="' + esc(c.id) + '" aria-label="' + (hid ? 'Show again' : 'Hide') + ': comment from ' + who + '">' + (hid ? 'Show again' : 'Hide') + '</button>' +
           '<button class="btn slim quiet" data-act="cm-ask" data-id="' + esc(c.id) + '"' + (hid ? ' data-h="1"' : '') + ' aria-label="Delete: comment from ' + who + '">Delete</button></div>') + '</li>';
   }
@@ -3222,7 +3232,7 @@
     }
     h += '<button class="btn" data-act="up-new">' + ic('pen', 22) + 'Post an update</button>';
     h += '<div class="btn-row"><a class="btn ghost slim" href="#/supporters">See the supporter page</a><button class="btn ghost slim" data-act="sup-copy">' + ic('copy', 18) + 'Copy the link to share</button></div>';
-    h += '<p class="muted small" id="sync-line" role="status">' + esc(syncLine()) + '</p>';
+    h += '<p class="muted small" id="sync-line">' + esc(syncLine()) + '</p>';
     var ups = state.updates.slice().reverse().slice(0, 8);
     h += '<div><h4 class="sub-h">Your updates</h4>';
     if (!ups.length) { h += '<p class="muted">Updates you post will appear here and on the supporter page.</p>'; }
@@ -3233,8 +3243,8 @@
           '<span class="tag">' + ic(live ? 'tick' : 'up', 15) + (live ? 'On the supporter page' : 'Waiting to go up') + '</span>' +
           (n ? '<span class="tag">' + ic('heart', 15) + n + (n === 1 ? ' cheer' : ' cheers') + '</span>' : '') + '</div>' +
           '<p>' + esc(u.text) + '</p>' + (u.photo ? '<div class="ph thumb" data-lp="' + esc(u.photo) + '" data-alt="' + esc(u.alt || 'Photo with this update') + '"></div>' : '') +
-          (conf ? '<div class="btn-row" role="group" aria-label="Delete this update? It comes off the supporter page too."><button class="btn slim danger" data-act="up-del" data-id="' + id + '">Delete it</button><button class="btn slim quiet" data-act="up-keep" data-id="' + id + '">Keep it</button></div>'
-            : '<div class="btn-row"><button class="btn slim ghost" data-act="up-copy" data-id="' + id + '">' + ic('copy', 18) + 'Copy text for JustGiving</button><button class="btn slim quiet" data-act="up-ask" data-id="' + id + '" aria-label="Delete the update from ' + esc(fmtDay(u.date)) + ', ' + esc(u.time) + '">Delete</button></div>') + '</li>';
+          (conf ? '<div class="btn-row" role="group" aria-labelledby="cq"><p class="small" id="cq" style="flex-basis:100%">Delete this update? It comes off the supporter page too.</p><button class="btn slim danger" data-act="up-del" data-id="' + id + '">Delete it</button><button class="btn slim quiet" data-act="up-keep" data-id="' + id + '">Keep it</button></div>'
+            : '<div class="btn-row"><button class="btn slim ghost" data-act="up-copy" data-id="' + id + '" aria-label="Copy text for JustGiving: update from ' + esc(fmtDay(u.date)) + ', ' + esc(u.time) + '">' + ic('copy', 18) + 'Copy text for JustGiving</button><button class="btn slim quiet" data-act="up-ask" data-id="' + id + '" aria-label="Delete the update from ' + esc(fmtDay(u.date)) + ', ' + esc(u.time) + '">Delete</button></div>') + '</li>';
       }).join('') + '</ul>';
     }
     h += '</div><div><h4 class="sub-h">Comments</h4>';
@@ -3261,7 +3271,7 @@
     if (!signedIn()) {
       h += '<p class="muted small">Sign in to back up your log, use it on your other devices and run the supporter page. Nothing is shared with supporters unless you choose to share it.</p>' + m;
       if (SY.busyLink) { h += '<p role="status">' + esc(SY.busyLink) + '</p>'; }
-      else if (linkCode) { h += note('', 'Nearly there. Type the email address the link was sent to.') + '<button class="btn" data-act="si-finish">Finish signing in</button>'; }
+      else if (linkCode) { h += note('', '<span id="si-near">Nearly there. Type the email address the link was sent to.</span>') + '<button class="btn" data-act="si-finish" aria-describedby="si-near">Finish signing in</button>'; }
       else if (sent) {
         h += note('ok', 'A sign-in link is on its way to ' + esc(sent.email) + '. Open the email on this device and press the link.') +
           '<p class="muted small">On an iPhone, if you open the app from your home screen, the link opens in Safari instead. If that happens, press and hold the link in the email, choose Copy Link, then paste it here.</p>' +
@@ -3273,12 +3283,12 @@
       return h + m + note('warn', 'Signed in as ' + esc(auth.email) + '. One more step: Firebase needs to be told this is you.') +
         '<p>Your user ID is:</p><p class="uid">' + esc(auth.uid) + '</p>' +
         '<button class="btn ghost" data-act="uid-copy">' + ic('copy', 20) + 'Copy my user ID</button>' +
-        '<p class="muted small">In the Firebase console, paste it into the rules in place of PASTE_YOUR_USER_ID_HERE (step 4 of the setup guide). Press Publish, wait a minute, then press Check again.</p>' +
+        '<p class="muted small" style="overflow-wrap:anywhere">In the Firebase console, paste it into the rules in place of PASTE_YOUR_USER_ID_HERE (step 4 of the setup guide). Press Publish, wait a minute, then press Check again.</p>' +
         (SY.busyLink ? '<p role="status">' + esc(SY.busyLink) + '</p>' : '<div class="btn-row"><button class="btn" data-act="own-check">Check again</button><button class="btn quiet" data-act="si-out">Sign out</button></div>') + end;
     }
     var rs = s.raised;
     h += '<p class="tag">' + ic('tick', 16) + 'Signed in as ' + esc(auth.email) + '</p>' + m +
-      '<p class="muted small" id="sync-line" role="status">' + esc(syncLine()) + '</p>' +
+      '<p class="muted small" id="sync-line">' + esc(syncLine()) + '</p>' +
       '<button class="btn ghost" data-act="sync-now">Sync now</button>' +
       '<div class="rows">' +
       '<button class="row" data-act="jg-url">' + ic('heart', 20) + '<span class="rl">JustGiving page<small>The Donate button on the supporter page opens it.</small></span><span class="rv ' + (s.jgUrl ? 'text' : 'empty') + '">' + (s.jgUrl ? esc(s.jgUrl.replace(/^https:\/\/(www\.)?/, '')) : 'Add') + '</span></button>' +
@@ -3777,6 +3787,7 @@
     },
     'cheer': function (el) {
       var id = el.dataset.id;
+      if (sup.cheered[id] && !T.cheering) { shudder(el); say('You have already cheered this one.'); return; }
       if (!isUpId(id) || sup.cheered[id] || T.cheering || cfgState !== 'ok') { return; }
       T.cheering = id;
       sup.cheered[id] = 1; S.cheers[id] = (S.cheers[id] || 0) + 1;
@@ -3788,9 +3799,9 @@
         paintCheer(id, 'That cheer did not go through. Try again.');
       }).then(function () { T.cheering = ''; });
     },
-    'sup-retry': function () { S.st = 'idle'; paintSup(); loadPublic(true); var h = $('#main h2'); if (h) { h.focus({ preventScroll: true }); } },
-    'sup-more-up': function () { S.nUp = Math.min(45, S.nUp + 10); loadPublic(true); say('Loading earlier updates.'); },
-    'sup-more-cm': function () { S.nCm = Math.min(45, S.nCm + 15); loadPublic(true); say('Loading more comments.'); },
+    'sup-retry': function () { S.st = 'idle'; paintSup(); loadPublic(true); var h = $('#main h2'); if (h) { h.focus(); } },
+    'sup-more-up': function () { T.more = { k: 'feed', n: S.ups.length }; S.nUp = Math.min(45, S.nUp + 10); loadPublic(true); say('Loading earlier updates.'); },
+    'sup-more-cm': function () { T.more = { k: 'cms', n: S.cms.length }; S.nCm = Math.min(45, S.nCm + 15); loadPublic(true); say('Loading more comments.'); },
     'ph-remove': function () { if (T.pick) { T.pick.data = ''; T.pick.alt = ''; T.pick.changed = true; toolHint('Photo removed.'); paintPhotoBox('.filebtn input'); } },
     'clear-dev': function () {
       signOut(); wipeLocal();
@@ -4007,7 +4018,7 @@
         flash('settings:pretend', state.ui.pretend ? 'The app now thinks it is ' + fmtLong(v) + '.' : 'Back to real today.');
       } });
     },
-    'clear-ask': function () { T.confirm = 'clear'; refresh(); focusKey('act=clear-no'); },
+    'clear-ask': function () { T.confirm = 'clear'; refresh(); focusKey('act=clear-no'); var k = $('[data-act="clear-no"]'); if (k) { k.scrollIntoView({ block: 'nearest' }); } },
     'clear-no': function () { T.confirm = null; refresh(); focusKey('act=clear-ask'); },
     'clear-yes': function () {
       if (auth) { signOut(); }
@@ -4040,6 +4051,7 @@
     if (!el || !T.cm) { return; }
     if (el.id === 'cm-name') { T.cm.name = el.value; setText($('#cm-name-n'), el.value.length + ' of 40'); }
     else if (el.id === 'cm-msg') { T.cm.message = el.value; setText($('#cm-msg-n'), el.value.length + ' of 500'); }
+    if ((el.id === 'cm-name' || el.id === 'cm-msg') && el.hasAttribute('aria-invalid')) { el.removeAttribute('aria-invalid'); setText($('#' + el.id + '-e'), ''); }
   });
   window.addEventListener('online', function () {
     if (isOwner()) { setSync('idle'); syncSoon(800); }
@@ -4144,6 +4156,8 @@
     if (tool) { return; }
     firstLoad = true;
     navigate();
+    /* Arrived from the email on another device: go straight to the one thing left to do */
+    if (linkCode) { var fin = $('[data-act="si-finish"]'); if (fin) { fin.focus(); } }
     if (isOwner()) { syncSoon(600); }
   });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
