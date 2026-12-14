@@ -22,7 +22,7 @@ var PLAN = {
   phases: {
     test: {
       name: 'Test week',
-      guide: 'Start Line test on Monday 14 or Tuesday 15 December.'
+      guide: 'Start Line test on Friday 18 December.'
     },
     foundation: {
       name: 'Foundation',
@@ -56,8 +56,8 @@ var PLAN = {
      "pin" weeks stay on their calendar dates when a week is repeated. */
   weeks: [
     { n: 0, phase: 'test', long: null, pin: true,
-      days: { 0: { kind: 'test', test: 'start' }, 1: { kind: 'test', test: 'start' },
-              3: { kind: 'rest' }, 4: { kind: 'rest' }, 6: { kind: 'rest' } },
+      days: { 0: { kind: 'rest' }, 1: { kind: 'rest' },
+              3: { kind: 'rest' }, 4: { kind: 'test', test: 'start' }, 6: { kind: 'rest' } },
       note: 'Test week. Training starts on Monday 21 December.' },
     { n: 1, phase: 'foundation', long: null, days: { 6: { kind: 'band' } } },
     { n: 2, phase: 'foundation', long: null, days: { 6: { kind: 'band' } } },
@@ -86,7 +86,7 @@ var PLAN = {
     '2026-12-25': { kind: 'off', title: 'Christmas Day', note: 'Day off.' }
   },
   tests: [
-    { id: 'start', name: 'Start Line test', dates: ['2026-12-14', '2026-12-15'] },
+    { id: 'start', name: 'Start Line test', dates: ['2026-12-18'] },
     { id: 'retest1', name: 'Retest 1', dates: ['2027-01-22'] },
     { id: 'retest2', name: 'Retest 2', dates: ['2027-03-12'] }
   ],

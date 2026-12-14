@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.6.0';
+  var VERSION = '0.6.1';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 6;
@@ -429,9 +429,9 @@
     if (p.kind === 'long') {
       if (W.long) { p.mins = W.long; p.longNote = W.longNote || ''; } else { p.kind = 'rest'; p.when = ''; }
     }
-    /* Start Line test: Monday, or Tuesday if that is when it was done */
+    /* Start Line test: on its planned day, or another planned day if that is when it was done */
     if (p.kind === 'test' && p.test === 'start' && testSaved('start')) {
-      var sd = testDef('start').dates, used = state.tests.start.date === sd[1] ? sd[1] : sd[0];
+      var sd = testDef('start').dates, used = sd.indexOf(state.tests.start.date) >= 0 ? state.tests.start.date : sd[0];
       if (iso !== used) { p.kind = 'rest'; p.test = null; }
     }
     var rt = P.tests.filter(function (t) { return t.id !== 'start' && t.dates.indexOf(iso) >= 0; })[0];
@@ -1918,7 +1918,7 @@
     h += isT ? laser(inner) : '<div class="plain-card">' + inner + '</div>';
     h += nearNote;
     h += dayTools(iso, p, log);
-    if (!testSaved('start') && p.kind !== 'test' && p.kind !== 'before' && iso >= P.start) {
+    if (!testSaved('start') && p.kind !== 'test' && p.kind !== 'before' && iso >= testDef('start').dates[0]) {
       h += '<a class="link-btn" href="#/test/start">' + ic('clip', 20) + 'The Start Line test is not saved yet</a>';
     }
     /* A retest whose day has come stays within reach for two weeks, even if its day became a chemo day */
