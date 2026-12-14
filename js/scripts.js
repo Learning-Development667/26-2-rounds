@@ -2,14 +2,16 @@
    Stage 1: plan engine, Today screen (bifocal diary, History, four regions),
    session logging with tools, Start Line test, Settings. localStorage only.
    Stage 2: chemo, cancelled and away dates, repeat-a-week, retests,
-   progression nudges, the round timer and the safety card. */
+   progression nudges, the round timer and the safety card.
+   Stage 3: sync, sign-in, the supporter page, comments, cheers, shared diary
+   entries and updates, JustGiving. All of it waits for js/config.js. */
 (function () {
   'use strict';
 
-  var VERSION = '0.3.2';
+  var VERSION = '0.4.0';
   var P = window.PLAN;
   var KEY = 'rounds262';
-  var SCHEMA = 3;
+  var SCHEMA = 4;
 
   /* ================= Helpers ================= */
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -60,7 +62,7 @@
     return {
       v: SCHEMA,
       /* helpline: the chemo helpline number. It stays on this device and is never sent anywhere. */
-      settings: { dumbbells: [], hasChair: false, easyAfterChemo: false, helpline: '', sound: true },
+      settings: { dumbbells: [], hasChair: false, easyAfterChemo: false, helpline: '', sound: true, jgUrl: '', intro: '', raised: null },
       plan: {
         chemo: P.chemo.slice(),
         away: P.away.map(function (a) { return { from: a.from, to: a.to }; }),
@@ -69,8 +71,11 @@
         cancelled: {}, repeats: [], repeatNo: {}, ack: {}
       },
       sessions: {}, tests: {}, diary: [],
+      updates: [],  /* short training updates Mark posts to the supporter page */
+      pub: {},      /* what is on the supporter page now, so only changes are sent */
+      stamps: {},   /* when each part of the log last changed, for merging two devices */
       safety: [],  /* sessions stopped from the safety card. Always private. */
-      ui: { region: 'session', view: 'diary', histN: 14, focus: null, focusOn: null, pretend: null, draft: { feeling: null, energy: null, text: '' } }
+      ui: { region: 'session', view: 'diary', histN: 14, focus: null, focusOn: null, pretend: null, draft: { feeling: null, energy: null, text: '', shared: false, photo: null, alt: '' } }
     };
   }
   function migrate(s) {
@@ -89,6 +94,10 @@
     /* Saved data is checked on the way in, so a damaged or hand-edited copy cannot break a screen */
     s.settings.dumbbells = s.settings.dumbbells.map(function (w) { return numOr(w, 0); }).filter(function (w, i, a) { return w > 0 && w <= 60 && a.indexOf(w) === i; }).sort(function (x, y) { return x - y; });
     s.settings.helpline = cleanTel(s.settings.helpline);
+    s.settings.jgUrl = jgClean(s.settings.jgUrl);
+    s.settings.intro = s.settings.intro.slice(0, 400);
+    var rs = s.settings.raised;
+    s.settings.raised = obj(rs) && numOr(rs.amt, -1) >= 0 && isIso(rs.date) ? { amt: Math.min(numOr(rs.amt, 0), 1e8), date: rs.date } : null;
     s.plan.chemo = s.plan.chemo.filter(function (d, i, a) { return isIso(d) && d !== P.race && a.indexOf(d) === i; }).sort();
     s.plan.away = s.plan.away.filter(function (r) { return obj(r) && isIso(r.from) && isIso(r.to) && r.from <= r.to; }).map(function (r) { return { from: r.from, to: r.to }; });
     /* Before version 3 a repeat was stored as a calendar week. Those cannot be carried over safely. */
@@ -116,10 +125,19 @@
     s.ui.view = s.ui.view === 'history' ? 'history' : 'diary';
     s.ui.histN = [7, 14, 21].indexOf(s.ui.histN) >= 0 ? s.ui.histN : 14;
     var dr = obj(s.ui.draft) ? s.ui.draft : {};
-    s.ui.draft = { feeling: dr.feeling >= 1 && dr.feeling <= 5 ? Math.round(dr.feeling) : null, energy: dr.energy >= 1 && dr.energy <= 5 ? Math.round(dr.energy) : null, text: typeof dr.text === 'string' ? dr.text : '' };
+    s.ui.draft = { feeling: dr.feeling >= 1 && dr.feeling <= 5 ? Math.round(dr.feeling) : null, energy: dr.energy >= 1 && dr.energy <= 5 ? Math.round(dr.energy) : null, text: typeof dr.text === 'string' ? dr.text : '', shared: dr.shared === true, photo: isPid(dr.photo) ? dr.photo : null, alt: typeof dr.alt === 'string' ? dr.alt.slice(0, 120) : '' };
     s.diary = (Array.isArray(s.diary) ? s.diary : []).filter(function (e) { return obj(e) && isIso(e.date) && e.feeling >= 1 && e.feeling <= 5; }).map(function (e, i) {
-      return { id: /^d\d+$/.test(e.id) ? e.id : 'd' + i + '0' + Date.now(), date: e.date, time: /^\d\d:\d\d$/.test(e.time) ? e.time : '00:00', feeling: Math.round(e.feeling), energy: e.energy >= 1 && e.energy <= 5 ? Math.round(e.energy) : null, text: typeof e.text === 'string' ? e.text : '', shared: e.shared === true };
+      return { id: /^d\d{6,20}$/.test(e.id) ? e.id : 'd' + i + '0' + Date.now(), date: e.date, time: /^\d\d:\d\d$/.test(e.time) ? e.time : '00:00', feeling: Math.round(e.feeling), energy: e.energy >= 1 && e.energy <= 5 ? Math.round(e.energy) : null, text: typeof e.text === 'string' ? e.text : '', shared: e.shared === true, photo: isPid(e.photo) ? e.photo : null, alt: typeof e.alt === 'string' ? e.alt.slice(0, 120) : '' };
     });
+    s.updates = (Array.isArray(s.updates) ? s.updates : []).filter(function (u) { return obj(u) && isIso(u.date) && typeof u.text === 'string' && u.text; }).slice(-200).map(function (u, i) {
+      return { id: /^u\d{6,20}$/.test(u.id) ? u.id : 'u' + i + '0' + Date.now(), date: u.date, time: /^\d\d:\d\d$/.test(u.time) ? u.time : '00:00', text: u.text.slice(0, 600), photo: isPid(u.photo) ? u.photo : null, alt: typeof u.alt === 'string' ? u.alt.slice(0, 120) : '' };
+    });
+    var pb = obj(s.pub) ? s.pub : {};
+    s.pub = {};
+    Object.keys(pb).forEach(function (k) { if ((k === '~sum' || isUpId(k)) && typeof pb[k] === 'string' && pb[k].length < 40) { s.pub[k] = pb[k]; } });
+    var sp = obj(s.stamps) ? s.stamps : {};
+    s.stamps = {};
+    Object.keys(sp).forEach(function (k) { if (k.length < 40 && k.indexOf('__') < 0 && typeof sp[k] === 'number' && sp[k] > 0 && isFinite(sp[k])) { s.stamps[k] = sp[k]; } });
     var sess = obj(s.sessions) ? s.sessions : {};
     s.sessions = {};
     Object.keys(sess).forEach(function (k) {
@@ -185,10 +203,24 @@
     catch (e) { try { localStorage.setItem(KEY + '.damaged', raw); } catch (e2) { /* nothing more to do */ } return fresh(); }
   }
   function save() {
+    stamp();
     try { localStorage.setItem(KEY, JSON.stringify(state)); storageOk = true; }
     catch (e) { storageOk = false; }
   }
   var state = load();
+  /* Each save notes which parts of the log changed and when. Sync uses that to merge two devices. */
+  var lastParts = explode(state);
+  function stamp() {
+    var now = explode(state), t = Date.now(), changed = false;
+    Object.keys(now).forEach(function (k) { if (now[k] !== lastParts[k]) { state.stamps[k] = t; changed = true; } });
+    Object.keys(lastParts).forEach(function (k) { if (!own(now, k)) { state.stamps[k] = t; changed = true; } });
+    lastParts = now;
+    if (changed) { markDirty(); }
+  }
+  function hasContent() {
+    return Object.keys(state.sessions).length > 0 || Object.keys(state.tests).length > 0 || state.diary.length > 0 || state.updates.length > 0 ||
+      state.settings.dumbbells.length > 0 || state.settings.hasChair || Object.keys(state.stamps).length > 0;
+  }
 
   /* Things that only matter while the app is open */
   var T = { msg: null, confirm: null, openEx: null, drafts: {}, testDrafts: {}, dayOpen: false, reason: '', offerOpen: false, pastOpen: false, afterPop: null };
@@ -212,6 +244,10 @@
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
     sliders: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
     chevL: '<path d="M15 5l-7 7 7 7"/>',
+    ext: '<path d="M14 5h5v5M19 5l-8 8M11 7H6a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-5"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+    camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.500"/>',
+    people: '<circle cx="9" cy="8" r="3.200"/><path d="M3 19a6 6 0 0 1 12 0M16 5.200a3.200 3.200 0 0 1 0 5.600M17.500 14.300A6 6 0 0 1 21 19"/>',
     chevR: '<path d="M9 5l7 7-7 7"/>',
     chevD: '<path d="M5 9l7 7 7-7"/>',
     heart: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.500-7 10-7 10z"/>',
@@ -1711,7 +1747,7 @@
     if (!host) { return; }
     var key = host.contains(document.activeElement) ? keyOf(document.activeElement) : null;
     host.innerHTML = id === 'session' ? regionSession() : id === 'feel' ? regionFeel() : id === 'progress' ? regionProgress() : regionSupporters();
-    stagger(host); countUp(host); fillRings(host); watchLasers();
+    stagger(host); countUp(host); fillRings(host); watchLasers(); fillPhotos(host);
     if (key) { focusKey(key, host); }
   }
   function paintSlices() {
@@ -1722,9 +1758,13 @@
     set('session', esc(p.short) + ' · ' + STATUS_WORD[st]);
     set('feel', last ? face(last.feeling, 20) + FEEL[last.feeling - 1] : 'Not logged today');
     set('progress', wc.done + ' of ' + wc.planned + ' this week');
-    set('supporters', 'No comments yet');
+    set('supporters', esc(supSlice()));
   }
   function openRegion(id) {
+    if (id === 'supporters' && isOwner()) {
+      if (Date.now() - S.at > 15000) { loadPublic(true); }
+      if (Date.now() - meta.at > 60000) { syncSoon(1500); }
+    }
     if (wide()) {
       /* All four are on show already: just go to it */
       state.ui.region = id; save();
@@ -1840,19 +1880,27 @@
       return '<button class="pick" data-act="energy" data-v="' + n + '" aria-pressed="' + (d.energy === n) + '"><span class="vh">Energy </span>' + n + '</button>';
     }).join('') + '</div></div>';
     h += '<button class="row" data-act="feel-note">' + ic('pen', 20) + '<span class="rl">Note<small>Optional</small></span><span class="rv ' + (d.text ? 'text' : 'empty') + '">' + (d.text ? esc(d.text.length > 60 ? d.text.slice(0, 60) + '...' : d.text) : 'Add') + '</span></button>';
+    h += '<button class="row" data-act="feel-photo">' + ic('camera', 20) + '<span class="rl">Photo<small>Optional</small></span><span class="rv ' + (d.photo ? 'text' : 'empty') + '">' + (d.photo ? 'Added' : 'Add') + '</span></button>';
+    var mineToShare = isOwner();
+    if (mineToShare) {
+      h += '<button class="switch" role="switch" data-act="feel-share" aria-checked="' + !!d.shared + '"><span class="sl">Share with supporters<small>Off: only you can see this entry. On: the face, energy, note and photo go on the supporter page.</small></span><span class="so">' + (d.shared ? 'On' : 'Off') + '</span><span class="sw"></span></button>';
+    }
     h += '<button class="btn" data-act="feel-save">Save entry</button>';
-    h += '<p class="tag">' + ic('lock', 16) + 'Entries are private. Only you can see them.</p>';
+    h += '<p class="tag">' + ic('lock', 16) + (mineToShare ? 'Entries are private unless you switch on Share with supporters.' : 'Entries are private. Only you can see them.') + '</p>';
     var list = state.diary.slice().reverse().slice(0, 12);
     if (!list.length) { h += '<p class="muted">Your diary entries will appear here.</p>'; }
     else {
       h += '<ul class="entries">' + list.map(function (e) {
         var conf = T.confirm === 'entry:' + e.id;
         return '<li class="entry" data-sid="entry:' + esc(e.id) + '"><div class="entry-h">' + face(e.feeling, 22) + '<span>' + FEEL[e.feeling - 1] + '</span>' +
-          (e.energy ? '<span class="tag">Energy ' + esc(e.energy) + '</span>' : '') + '<span class="tag">' + ic('lock', 15) + 'Private</span>' +
+          (e.energy ? '<span class="tag">Energy ' + esc(e.energy) + '</span>' : '') +
+          (e.shared ? '<span class="tag shared">' + ic('people', 15) + 'Shared with supporters</span>' + (S.cheers[e.id] ? '<span class="tag">' + ic('heart', 15) + S.cheers[e.id] + (S.cheers[e.id] === 1 ? ' cheer' : ' cheers') + '</span>' : '') : '<span class="tag">' + ic('lock', 15) + 'Private</span>') +
           '<span class="when">' + (e.date === t ? 'Today' : esc(fmtDay(e.date))) + ', ' + esc(e.time) + '</span></div>' +
           (e.text ? '<p>' + esc(e.text) + '</p>' : '') +
-          (conf ? '<div class="btn-row"><button class="btn slim danger" data-act="entry-del" data-id="' + esc(e.id) + '">Delete it</button><button class="btn slim quiet" data-act="entry-keep" data-id="' + esc(e.id) + '">Keep it</button></div>'
-            : '<button class="link-btn small" data-act="entry-ask" data-id="' + esc(e.id) + '">Delete</button>') + '</li>';
+          (e.photo ? '<div class="ph thumb" data-lp="' + esc(e.photo) + '" data-alt="' + esc(e.alt || 'Photo with this entry') + '"></div>' : '') +
+          (conf ? '<div class="btn-row" role="group" aria-label="Delete this entry?' + (e.shared ? ' It comes off the supporter page too.' : '') + '"><button class="btn slim danger" data-act="entry-del" data-id="' + esc(e.id) + '">Delete it</button><button class="btn slim quiet" data-act="entry-keep" data-id="' + esc(e.id) + '">Keep it</button></div>'
+            : '<div class="entry-acts">' + (mineToShare ? '<button class="link-btn small" data-act="entry-share" data-id="' + esc(e.id) + '">' + (e.shared ? 'Stop sharing' : 'Share with supporters') + '</button>' : '') +
+              '<button class="link-btn small" data-act="entry-ask" data-id="' + esc(e.id) + '">Delete</button></div>') + '</li>';
       }).join('') + '</ul>';
     }
     return h;
@@ -1889,11 +1937,6 @@
         '<small>70% of ' + num(r.v) + ' kg is ' + num(r.target) + ' kg' + (r.direct ? '' : '. From the ' + esc(r.from.toLowerCase()) + ' test') +
         (r.first ? '' : '. ' + esc(r.test)) + (r.prevKg != null && r.prevKg !== r.kg ? '. Was ' + num(r.prevKg) + ' kg' : '') + '</small></dd></div>';
     }).join('') + '</dl>';
-  }
-
-  function regionSupporters() {
-    return '<p>Comments and cheers from supporters will appear here once the supporter page is live.</p>' +
-      '<p class="muted">Nothing you log is shared with anyone yet.</p>';
   }
 
   /* ----- Repeat a week: the offer, and what it would change, shown in place ----- */
@@ -2225,12 +2268,1098 @@
           (T.confirm === 'safe:' + e.id ? '<div class="btn-row" role="group" aria-label="Delete this entry from the safety log?"><button class="btn slim danger" data-act="safe-del" data-id="' + esc(e.id) + '">Delete it</button><button class="btn slim quiet" data-act="safe-keep" data-id="' + esc(e.id) + '">Keep it</button></div>'
             : '<button class="link-btn small" data-act="safe-ask" data-id="' + esc(e.id) + '" aria-label="Delete the entry for ' + esc(fmtDay(e.date)) + ', ' + esc(e.time) + '">Delete</button>') + '</li>';
       }).join('') + '</ul>' : '<p class="muted">Sessions you stop from the "Something\'s not right" card will appear here.</p>') + '</div></div>';
-    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Your data</h3><p class="muted small">Everything is saved on this device only.</p>' + sm('data') +
-      (T.confirm === 'clear' ? '<div class="note warn"><div class="grow" role="group" aria-labelledby="cf-l"><span id="cf-l">Clear every session, test and diary entry on this device? This cannot be undone.</span><div class="btn-row" style="margin-top:10px"><button class="btn slim danger" data-act="clear-yes">Clear it all</button><button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
+    h += syncCard();
+    var synced = isOwner();
+    h += '<div class="card"><div class="card-pad"><h3 class="sub-h">Your data</h3><p class="muted small">' + (synced ? 'Saved on this device and copied to your own private space in Firebase. Supporters only see what you choose to share.' : 'Everything is saved on this device only.') + '</p>' + sm('data') +
+      (T.confirm === 'clear' ? '<div class="note warn"><div class="grow" role="group" aria-labelledby="cf-l"><span id="cf-l">Clear every session, test and diary entry' + (synced ? '' : ' on this device') + '? This cannot be undone.</span>' +
+        (synced ? '<p class="small" style="margin-top:8px">This device only: signs you out here and leaves your synced copy alone. Everywhere: also empties your synced copy and the supporter page. Comments stay.</p>' : '') +
+        '<div class="btn-row" style="margin-top:10px">' + (synced ? '<button class="btn slim danger" data-act="clear-dev">This device only</button><button class="btn slim danger" data-act="clear-all">Everywhere</button>' : '<button class="btn slim danger" data-act="clear-yes">Clear it all</button>') +
+        '<button class="btn slim quiet" data-act="clear-no">Keep it</button></div></div></div>'
         : '<button class="btn ghost" data-act="clear-ask">Clear all data</button>') + '</div></div>';
     h += '<div class="card"><div class="card-pad"><h3 class="sub-h">About</h3><p>26.2 Rounds, version ' + VERSION + '.</p><p class="muted small">This app records what happened. It is not medical advice. If you are worried, call 111 or your chemo helpline.</p></div></div>';
     h += '</div>';
     return h;
+  }
+
+  /* ================= Supporters and sync (Stage 3) =================
+     Nothing in this section does anything until js/config.js exists and holds a Firebase
+     web config. Until then this is exactly the device-only app it was before.
+     Firebase is reached with plain fetch calls to its web addresses. No Firebase script is
+     downloaded, so there is nothing extra to load and nothing from elsewhere runs here. */
+  var CFG = null;             /* { key, pid, jg, emu } once config.js has loaded and looks right */
+  var cfgState = 'wait';      /* wait, none, bad, ok */
+  var AUTHKEY = KEY + '.auth', SYNCKEY = KEY + '.sync', SUPKEY = KEY + '.sup', SIGNKEY = KEY + '.signin';
+  function lsGet(k) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+  function lsSet(k, v) { try { if (v == null) { localStorage.removeItem(k); } else { localStorage.setItem(k, JSON.stringify(v)); } return true; } catch (e) { return false; } }
+  function nothing() { /* a failure here is dealt with elsewhere, or does not matter */ }
+
+  /* ----- config.js: Mark's own file. It may not be there, and that is fine. ----- */
+  function readConfig() {
+    var c = null, f = null, jg = '';
+    try { c = window.ROUNDS_CONFIG; } catch (e) { c = null; }
+    if (c && typeof c === 'object') { f = c.firebase; jg = c.justGivingAppId; } else { c = null; }
+    /* Also take the snippet exactly as the Firebase console gives it */
+    if (!f) { try { f = typeof firebaseConfig === 'object' ? firebaseConfig : null; } catch (e2) { f = null; } }
+    if (!f || typeof f !== 'object') { return null; }
+    var key = typeof f.apiKey === 'string' ? f.apiKey.trim() : '', pid = typeof f.projectId === 'string' ? f.projectId.trim() : '';
+    if (!/^[A-Za-z0-9_-]{20,80}$/.test(key) || !/^[a-z][a-z0-9-]{3,40}$/.test(pid)) { return null; }
+    var out = { key: key, pid: pid, jg: typeof jg === 'string' && /^[A-Za-z0-9]{6,40}$/.test(jg.trim()) ? jg.trim() : '', emu: null };
+    /* For testing on this computer only: a local stand-in for Firebase */
+    var em = c && c.emulator, local = /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/;
+    if (em && typeof em === 'object' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && local.test(em.firestore) && local.test(em.auth)) { out.emu = { firestore: em.firestore, auth: em.auth }; }
+    return out;
+  }
+  function loadConfig(done) {
+    var s = document.createElement('script'), seenCfg = false, fin = false;
+    try { seenCfg = localStorage.getItem(KEY + '.cfg') === '1'; } catch (e) { seenCfg = false; }
+    function end(loaded, late) {
+      if (fin && !late) { return; }
+      fin = true;
+      CFG = loaded ? readConfig() : null;
+      cfgState = CFG ? 'ok' : loaded ? 'bad' : 'none';
+      if (CFG && !seenCfg) { try { localStorage.setItem(KEY + '.cfg', '1'); } catch (e) { /* fine */ } }
+      done();
+    }
+    /* Until the file has been seen once, ask afresh every couple of minutes so a new one is picked up quickly */
+    s.src = 'js/config.js?v=' + VERSION + (seenCfg ? '' : '&t=' + Math.floor(Date.now() / 120000));
+    s.onload = function () { end(true, fin); };
+    s.onerror = function () { end(false, false); };
+    document.head.appendChild(s);
+    /* A slow connection must not hold the app up */
+    setTimeout(function () { end(false, false); }, 5000);
+  }
+
+  /* ----- Talking to Firebase ----- */
+  function http(url, o) {
+    o = o || {};
+    var init = { method: o.method || 'GET', headers: {}, cache: 'no-store', credentials: 'omit' };
+    if (o.json !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(o.json); }
+    if (o.form !== undefined) { init.headers['Content-Type'] = 'application/x-www-form-urlencoded'; init.body = o.form; }
+    if (o.token) { init.headers.Authorization = 'Bearer ' + o.token; }
+    if (o.accept) { init.headers.Accept = o.accept; }
+    var ctl = window.AbortController ? new AbortController() : null, timer = null;
+    if (ctl) { init.signal = ctl.signal; timer = setTimeout(function () { ctl.abort(); }, o.wait || 20000); }
+    return fetch(url, init).then(function (res) {
+      return res.text().then(function (txt) {
+        clearTimeout(timer);
+        var data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
+        if (res.ok) { return data; }
+        var er = Array.isArray(data) ? (data[0] || {}).error : data && data.error, err = new Error('http ' + res.status);
+        err.status = res.status;
+        err.code = er ? String(er.status || er.message || '').split(/[ :]/)[0] : '';
+        throw err;
+      });
+    }, function () { clearTimeout(timer); var err = new Error('network'); err.net = true; throw err; });
+  }
+  function fsRoot() { return 'projects/' + CFG.pid + '/databases/(default)/documents'; }
+  function fsUrl(tail) { return (CFG.emu ? CFG.emu.firestore : 'https://firestore.googleapis.com') + '/v1/' + fsRoot() + tail; }
+  function idUrl(method) { return (CFG.emu ? CFG.emu.auth + '/identitytoolkit.googleapis.com' : 'https://identitytoolkit.googleapis.com') + '/v1/accounts:' + method + '?key=' + encodeURIComponent(CFG.key); }
+  function tokUrl() { return (CFG.emu ? CFG.emu.auth + '/securetoken.googleapis.com' : 'https://securetoken.googleapis.com') + '/v1/token?key=' + encodeURIComponent(CFG.key); }
+  /* Firestore stores each value with its type. Only flat records are used here. */
+  function fv(v) {
+    if (v === null || v === undefined) { return { nullValue: null }; }
+    if (typeof v === 'string') { return { stringValue: v }; }
+    if (typeof v === 'boolean') { return { booleanValue: v }; }
+    if (typeof v === 'number') { return v === Math.floor(v) && Math.abs(v) < 9e15 ? { integerValue: String(v) } : { doubleValue: v }; }
+    if (typeof v === 'object' && typeof v.ts === 'number') { return { timestampValue: new Date(v.ts).toISOString() }; }
+    return { stringValue: String(v) };
+  }
+  function fvOut(x) {
+    if (!x || typeof x !== 'object') { return null; }
+    if (own(x, 'stringValue')) { return String(x.stringValue); }
+    if (own(x, 'integerValue')) { return +x.integerValue; }
+    if (own(x, 'doubleValue')) { return +x.doubleValue; }
+    if (own(x, 'booleanValue')) { return x.booleanValue === true; }
+    if (own(x, 'timestampValue')) { return Date.parse(x.timestampValue) || 0; }
+    return null;
+  }
+  function docOut(d) {
+    var o = { _id: String(d.name || '').split('/').pop(), _t: d.updateTime || '' }, f = d.fields || {};
+    Object.keys(f).forEach(function (k) { if (k.charAt(0) !== '_') { o[k] = fvOut(f[k]); } });
+    return o;
+  }
+  function fsGet(path, tok) {
+    return http(fsUrl('/' + path), { token: tok }).then(docOut, function (e) { if (e.status === 404) { return null; } throw e; });
+  }
+  function fsQuery(coll, limit, tok, parent) {
+    var q = { structuredQuery: { from: [{ collectionId: coll }], orderBy: [{ field: { fieldPath: 'at' }, direction: 'DESCENDING' }], limit: limit } };
+    return http(fsUrl((parent ? '/' + parent : '') + ':runQuery'), { method: 'POST', json: q, token: tok }).then(function (rows) {
+      return (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.document; }).map(function (r) { return docOut(r.document); });
+    });
+  }
+  function fsBatch(paths) {
+    return http(fsUrl(':batchGet'), { method: 'POST', json: { documents: paths.map(function (p) { return fsRoot() + '/' + p; }) } }).then(function (rows) {
+      return (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.found; }).map(function (r) { return docOut(r.found); });
+    });
+  }
+  function fsCommit(writes, tok) { return http(fsUrl(':commit'), { method: 'POST', json: { writes: writes }, token: tok }); }
+  function wSet(path, o) {
+    var f = {};
+    Object.keys(o).forEach(function (k) { f[k] = fv(o[k]); });
+    return { update: { name: fsRoot() + '/' + path, fields: f } };
+  }
+  function wDel(path) { return { delete: fsRoot() + '/' + path }; }
+  function newId() {
+    var abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', out = '', i, r;
+    if (window.crypto && crypto.getRandomValues) { r = new Uint8Array(20); crypto.getRandomValues(r); for (i = 0; i < 20; i++) { out += abc.charAt(r[i] % 62); } }
+    else { for (i = 0; i < 20; i++) { out += abc.charAt(Math.floor(Math.random() * 62)); } }
+    return out;
+  }
+  function errText(e) {
+    if (e && e.net) { return 'No connection just now.'; }
+    if (e && e.status === 429) { return 'Firebase has had too many requests today. Try again tomorrow.'; }
+    if (e && e.status === 403) { return 'Firebase would not allow that.'; }
+    return 'Something went wrong. Try again in a minute.';
+  }
+
+  /* ----- Sign-in: an emailed link, no password. Only Mark's user ID can reach the private data. ----- */
+  var auth = lsGet(AUTHKEY);
+  if (!auth || typeof auth !== 'object' || typeof auth.refresh !== 'string' || typeof auth.uid !== 'string') { auth = null; }
+  var linkCode = '';          /* a sign-in code from the address bar that still needs the email typing in */
+  function keepAuth() { lsSet(AUTHKEY, auth ? { uid: auth.uid, email: auth.email, refresh: auth.refresh, owner: auth.owner === true } : null); }
+  function signedIn() { return !!(CFG && auth); }
+  function isOwner() { return signedIn() && auth.owner === true; }
+  function mine() { return !!auth || hasContent(); }
+  var tokenWait = null;
+  function getToken() {
+    if (!signedIn()) { return Promise.reject(new Error('signed out')); }
+    if (auth.id && auth.exp - 60000 > Date.now()) { return Promise.resolve(auth.id); }
+    if (tokenWait) { return tokenWait; }
+    var who = auth;
+    tokenWait = http(tokUrl(), { method: 'POST', form: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(who.refresh) }).then(function (d) {
+      tokenWait = null;
+      if (auth !== who) { throw new Error('signed out'); }
+      who.id = d.id_token; who.exp = Date.now() + (+d.expires_in || 3600) * 1000;
+      if (d.refresh_token) { who.refresh = d.refresh_token; }
+      keepAuth();
+      return who.id;
+    }, function (e) {
+      tokenWait = null;
+      /* Firebase no longer accepts this sign-in. Local data stays exactly as it is. */
+      if (!e.net && e.status >= 400 && e.status < 500 && e.status !== 429 && auth === who) { signOut(); flash('settings:sync', 'You have been signed out. Your log is still on this device. Sign in again to carry on syncing.', 'warn'); if (!tool) { refresh(); } }
+      throw e;
+    });
+    return tokenWait;
+  }
+  function signOut() {
+    auth = null; keepAuth();
+    meta.base = null; putMeta();
+    clearTimeout(syncTimer);
+    SY.st = 'idle'; SY.err = '';
+    S.hidden = [];
+  }
+  function sendLink(email) {
+    return http(idUrl('sendOobCode'), { method: 'POST', json: { requestType: 'EMAIL_SIGNIN', email: email, continueUrl: location.origin + location.pathname, canHandleCodeInApp: true } })
+      .then(function () { lsSet(SIGNKEY, { email: email, at: Date.now() }); });
+  }
+  function finishLink(email, code) {
+    return http(idUrl('signInWithEmailLink'), { method: 'POST', json: { email: email, oobCode: code } }).then(function (d) {
+      if (!d || !d.refreshToken || !d.localId) { throw new Error('sign-in'); }
+      auth = { uid: String(d.localId), email: String(d.email || email), refresh: String(d.refreshToken), id: d.idToken, exp: Date.now() + (+d.expiresIn || 3600) * 1000, owner: false };
+      keepAuth(); lsSet(SIGNKEY, null); linkCode = '';
+      return checkOwner();
+    });
+  }
+  /* Is this signed-in person the owner? Firebase decides, from the user ID in its rules. */
+  function checkOwner() {
+    return getToken().then(function (tok) { return fsGet('private/state', tok); }).then(function () {
+      if (auth) { auth.owner = true; keepAuth(); }
+      return true;
+    }, function (e) {
+      if (e.status === 403 && auth) { auth.owner = false; keepAuth(); return false; }
+      throw e;
+    });
+  }
+  function signErr(e) {
+    var c = e && e.code || '';
+    if (e && e.net) { return 'No connection just now. Try again when you are online.'; }
+    if (c === 'OPERATION_NOT_ALLOWED') { return 'Email link sign-in is not switched on in Firebase yet. That is step 2 of the setup guide.'; }
+    if (c === 'INVALID_EMAIL' || c === 'MISSING_EMAIL') { return 'That email address does not look right, or it is not the one the link was sent to.'; }
+    if (c === 'UNAUTHORIZED_DOMAIN' || c === 'UNAUTHORIZED_CONTINUE_URI' || c === 'INVALID_CONTINUE_URI') { return 'Firebase does not have this web address on its authorised list yet. That is step 2 of the setup guide.'; }
+    if (c === 'QUOTA_EXCEEDED' || c === 'TOO_MANY_ATTEMPTS_TRY_LATER' || (e && e.status === 429)) { return 'Firebase only sends a few sign-in emails a day, and today\'s have been used. Try again tomorrow.'; }
+    if (c === 'INVALID_OOB_CODE' || c === 'EXPIRED_OOB_CODE') { return 'That link has been used already or is too old. Send yourself a new one.'; }
+    if (c === 'API_KEY_INVALID' || c === 'INVALID_ARGUMENT' && e.status === 400 || c === 'CONFIGURATION_NOT_FOUND' || c === 'PROJECT_NOT_FOUND') { return 'Firebase did not recognise the values in config.js. Check them against the setup guide.'; }
+    return 'That did not work. Try again in a minute.';
+  }
+  /* The code from a sign-in link, whether it is the link in the email or the address it leads to */
+  function codeFrom(text) {
+    var t = String(text || ''), m, i;
+    for (i = 0; i < 3; i++) {
+      m = /[?&]oobCode=([A-Za-z0-9_-]{10,400})/.exec(t);
+      if (m) { return m[1]; }
+      try { t = decodeURIComponent(t); } catch (e) { return ''; }
+    }
+    return '';
+  }
+  function afterSignIn(isMine) {
+    if (isMine) {
+      flash('settings:sync', 'Signed in. Your log will now sync.');
+      syncSoon(300);
+    } else {
+      flash('settings:sync', 'Signed in. One more step below: tell Firebase this is you.', 'warn');
+    }
+    if (!tool) { refresh(); settle(); }
+  }
+  function tryLink(email, code) {
+    SY.busyLink = true;
+    return finishLink(email, code).then(afterSignIn, function (e) {
+      flash('settings:sync', signErr(e), 'warn');
+    }).then(function () { SY.busyLink = false; if (!tool) { refresh(); settle(); } });
+  }
+
+  /* ----- Photos. Kept in the browser's own database, not in the main save, because they are big. ----- */
+  var idbP = null, memPh = {};
+  function idb() {
+    if (idbP) { return idbP; }
+    idbP = new Promise(function (res, rej) {
+      if (!window.indexedDB) { rej(new Error('no database')); return; }
+      var rq = indexedDB.open('rounds262', 1);
+      rq.onupgradeneeded = function () { rq.result.createObjectStore('photos'); };
+      rq.onsuccess = function () { res(rq.result); };
+      rq.onerror = function () { rej(rq.error || new Error('database')); };
+      rq.onblocked = function () { rej(new Error('database')); };
+    });
+    idbP.catch(function () { idbP = null; });
+    return idbP;
+  }
+  function photoOp(mode, fn) {
+    return idb().then(function (db) {
+      return new Promise(function (res, rej) {
+        var tx = db.transaction('photos', mode), rq = fn(tx.objectStore('photos'));
+        tx.oncomplete = function () { res(rq ? rq.result : undefined); };
+        tx.onerror = tx.onabort = function () { rej(tx.error || new Error('database')); };
+      });
+    });
+  }
+  function okPhoto(p) { return !!(p && typeof p.data === 'string' && p.data.length < 400000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p.data)); }
+  function photoGet(id) {
+    if (memPh[id]) { return Promise.resolve(memPh[id]); }
+    return photoOp('readonly', function (st) { return st.get(id); }).then(function (p) { return okPhoto(p) ? { data: p.data, w: +p.w || 0, h: +p.h || 0 } : null; }, function () { return null; });
+  }
+  function photoPut(id, p) { memPh[id] = p; return photoOp('readwrite', function (st) { return st.put({ data: p.data, w: p.w, h: p.h }, id); }).then(function () { delete memPh[id]; }); }
+  function photoDel(id) { delete memPh[id]; return photoOp('readwrite', function (st) { return st.delete(id); }).catch(nothing); }
+  /* From this device if it is here, or from Mark's private space if it was added on another device */
+  var noPhoto = {};
+  function photoData(id, tok) {
+    return photoGet(id).then(function (p) {
+      if (p || !tok || noPhoto[id]) { return p; }
+      return fsGet('private/state/photos/' + id, tok).then(function (d) {
+        if (!okPhoto(d)) { noPhoto[id] = 1; return null; }
+        var q = { data: d.data, w: +d.w || 0, h: +d.h || 0 };
+        photoPut(id, q).catch(nothing);
+        return q;
+      }, function () { return null; });
+    });
+  }
+  /* Make a photo small enough to store and quick to load. Redrawing it also drops anything
+     stored inside the file, such as where it was taken. */
+  function shrink(file) {
+    return new Promise(function (res, rej) {
+      if (!file || !/^image\//.test(file.type || '')) { rej(new Error('not a photo')); return; }
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        try {
+          var side = 1000, q = 0.8, w, h, c, data, sc, go = 0;
+          do {
+            sc = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+            w = Math.max(1, Math.round(img.naturalWidth * sc)); h = Math.max(1, Math.round(img.naturalHeight * sc));
+            c = document.createElement('canvas'); c.width = w; c.height = h;
+            c.getContext('2d').drawImage(img, 0, 0, w, h);
+            data = c.toDataURL('image/jpeg', q);
+            if (q > 0.55) { q -= 0.12; } else { side = Math.round(side * 0.8); }
+            go++;
+          } while (data.length > 190000 && go < 9);
+          URL.revokeObjectURL(url);
+          if (data.length > 190000 || !okPhoto({ data: data })) { rej(new Error('too big')); return; }
+          res({ data: data, w: w, h: h });
+        } catch (e) { URL.revokeObjectURL(url); rej(e); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('unreadable')); };
+      img.src = url;
+    });
+  }
+  function keepPhoto(id, p) {
+    photoPut(id, { data: p.data, w: p.w, h: p.h }).catch(nothing);
+    if (meta.up.indexOf(id) < 0) { meta.up.push(id); putMeta(); }
+  }
+  function dropPhoto(id) {
+    if (!id) { return; }
+    photoDel(id);
+    meta.up = meta.up.filter(function (x) { return x !== id; });
+    if (meta.gone.indexOf(id) < 0) { meta.gone.push(id); }
+    putMeta();
+  }
+  /* Put saved photos into the places left for them on the screen */
+  function fillPhotos(root) {
+    $$('[data-lp]', root || document).forEach(function (box) {
+      var id = box.dataset.lp;
+      if (box.dataset.got) { return; }
+      box.dataset.got = '1';
+      (isOwner() ? getToken().catch(function () { return null; }) : Promise.resolve(null)).then(function (tok) { return photoData(id, tok); }).then(function (p) {
+        if (!box.isConnected) { return; }
+        if (!p) { box.textContent = 'The photo is not on this device.'; return; }
+        var im = document.createElement('img');
+        im.alt = box.dataset.alt || 'Photo with this entry';
+        im.src = p.data;
+        if (p.w && p.h) { im.width = p.w; im.height = p.h; }
+        box.textContent = ''; box.appendChild(im);
+      });
+    });
+  }
+
+  /* ----- Sync: saved on this device first, then copied to Mark's private space when online ----- */
+  var meta = lsGet(SYNCKEY);
+  if (!meta || typeof meta !== 'object') { meta = {}; }
+  meta = { base: typeof meta.base === 'number' ? meta.base : null, dirty: meta.dirty === true, at: +meta.at || 0, up: Array.isArray(meta.up) ? meta.up.filter(isPid) : [], gone: Array.isArray(meta.gone) ? meta.gone.filter(isPid) : [] };
+  function isPid(x) { return typeof x === 'string' && /^p\d{6,20}$/.test(x); }
+  /* A device that has never had config.js or a sign-in keeps no sync notes at all */
+  function putMeta() {
+    if (!CFG && !auth && meta.base == null) { try { localStorage.removeItem(SYNCKEY); } catch (e) { /* nothing more to do */ } return; }
+    lsSet(SYNCKEY, meta);
+  }
+  var SY = { st: 'idle', err: '', busyLink: false };
+  var syncing = false, syncAgain = false, syncTimer = null, seq = 0;
+  function markDirty() {
+    seq++;
+    if (!meta.dirty) { meta.dirty = true; putMeta(); }
+    syncSoon();
+  }
+  function setSync(st, e) {
+    SY.st = st;
+    SY.err = st === 'err' ? (e && e.big ? 'Your log has grown too big to sync. Tell whoever looks after the app.' : e && e.status === 403 ? 'Firebase would not allow it. Check the rules still have your user ID in them.' : errText(e)) : '';
+    var el = $('#sync-line');
+    if (el) { setText(el, syncLine()); }
+  }
+  function syncLine() {
+    if (SY.st === 'busy') { return 'Syncing...'; }
+    if (SY.st === 'offline') { return 'Offline. Everything is saved on this device and will sync when you are back online.'; }
+    if (SY.st === 'err') { return 'Could not sync. ' + SY.err + ' Everything is still saved on this device.'; }
+    if (meta.dirty) { return 'Saved on this device. Waiting to sync.'; }
+    return meta.at ? 'Synced. Last checked ' + fmtStamp(meta.at) + '.' : 'Not synced yet.';
+  }
+  function fmtStamp(ms) {
+    var d = new Date(ms), iso = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    return (iso === realToday() ? 'today' : d.getDate() + ' ' + MO3[d.getMonth()]) + ' at ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function syncSoon(ms) {
+    if (!isOwner()) { return; }
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(function () { syncNow(); }, ms == null ? 4000 : ms);
+  }
+  function typing() { var a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'checkbox' && a.type !== 'file'); }
+  function syncNow() {
+    clearTimeout(syncTimer);
+    if (!isOwner()) { return Promise.resolve(false); }
+    if (syncing) { syncAgain = true; return Promise.resolve(false); }
+    /* Never change what is on screen under a tool, a timer or a half-typed message */
+    if (tool || typing()) { syncSoon(8000); return Promise.resolve(false); }
+    if (navigator.onLine === false) { setSync('offline'); return Promise.resolve(false); }
+    syncing = true; setSync('busy');
+    return getToken().then(function (tok) { return pull(tok, 0); }).then(function () {
+      meta.at = Date.now(); putMeta(); setSync('idle');
+      return true;
+    }, function (e) {
+      /* The answer is true, or how long to wait before trying again, or false for not until something changes */
+      if (e && e.later) { setSync('idle'); return 8000; }
+      if (!auth) { return false; }
+      if (e && e.status === 403) { auth.owner = false; keepAuth(); if (!tool) { refresh(); } }
+      setSync(e && e.net ? 'offline' : 'err', e);
+      return (e && e.status === 403) || (e && e.big) ? false : 60000;
+    }).then(function (res) {
+      syncing = false; syncAgain = false;
+      clearTimeout(syncTimer);
+      if (res === true) { if (meta.dirty) { syncSoon(1500); } }
+      else if (res) { syncSoon(res); }
+      return res === true;
+    });
+  }
+  /* The parts of the log, each as text, so two copies can be compared and merged part by part */
+  function explode(s) {
+    var p = {};
+    Object.keys(s.settings).forEach(function (k) { if (k !== 'helpline') { p['set/' + k] = JSON.stringify(s.settings[k]); } });
+    Object.keys(s.plan).forEach(function (k) { p['plan/' + k] = JSON.stringify(s.plan[k]); });
+    p.safety = JSON.stringify(s.safety);
+    p.pub = JSON.stringify(s.pub);
+    Object.keys(s.sessions).forEach(function (k) { p['s/' + k] = JSON.stringify(s.sessions[k]); });
+    Object.keys(s.tests).forEach(function (k) { p['t/' + k] = JSON.stringify(s.tests[k]); });
+    s.diary.forEach(function (e) { p['d/' + e.id] = JSON.stringify(e); });
+    s.updates.forEach(function (u) { p['u/' + u.id] = JSON.stringify(u); });
+    return p;
+  }
+  function implode(p) {
+    var s = fresh();
+    function byId(a, b) { return (+String(a.id).slice(1) || 0) - (+String(b.id).slice(1) || 0); }
+    Object.keys(p).forEach(function (k) {
+      var v, i = k.indexOf('/'), a = i < 0 ? k : k.slice(0, i), b = i < 0 ? '' : k.slice(i + 1);
+      if (b === '__proto__' || b === 'constructor' || b === 'prototype') { return; }
+      try { v = JSON.parse(p[k]); } catch (e) { return; }
+      if (a === 'set' && own(s.settings, b) && b !== 'helpline') { s.settings[b] = v; }
+      else if (a === 'plan' && own(s.plan, b)) { s.plan[b] = v; }
+      else if (k === 'safety') { s.safety = v; }
+      else if (k === 'pub') { s.pub = v; }
+      else if (a === 's') { s.sessions[b] = v; }
+      else if (a === 't') { s.tests[b] = v; }
+      else if (a === 'd' && v && typeof v === 'object') { s.diary.push(v); }
+      else if (a === 'u' && v && typeof v === 'object') { s.updates.push(v); }
+    });
+    s.diary.sort(byId); s.updates.sort(byId);
+    return s;
+  }
+  /* how: 'adopt' takes the other copy as it is. 'join' is a device syncing for the first time:
+     the copy already in Firebase wins where both have something, and anything only on this
+     device is kept. Otherwise, for each part, whichever copy changed it last wins. */
+  function mergeStates(L, R, how) {
+    var lp = explode(L), rp = explode(R), all = {}, out = {}, st = {};
+    [lp, rp, L.stamps, R.stamps].forEach(function (m) { Object.keys(m).forEach(function (k) { all[k] = 1; }); });
+    Object.keys(all).forEach(function (k) {
+      var a = +L.stamps[k] || 0, b = +R.stamps[k] || 0, useR;
+      if (how === 'adopt') { useR = true; }
+      else if (how === 'join') { useR = own(rp, k) || b > 0; }
+      else { useR = b > a || (b === a && !own(lp, k)); }
+      var src = useR ? rp : lp;
+      if (own(src, k)) { out[k] = src[k]; }
+      if (how === 'adopt' || (how === 'join' && useR)) { if (b) { st[k] = b; } }
+      else if (a || b) { st[k] = Math.max(a, b); }
+    });
+    var s = implode(out);
+    s.stamps = st;
+    s.ui = L.ui;
+    s.settings.helpline = L.settings.helpline;
+    return migrate(s);
+  }
+  function sameParts(A, B) {
+    var a = explode(A), b = explode(B), ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every(function (k) { return a[k] === b[k]; }) && JSON.stringify(stampList(A)) === JSON.stringify(stampList(B));
+  }
+  function stampList(s) { return Object.keys(s.stamps).sort().map(function (k) { return k + ':' + s.stamps[k]; }); }
+  function syncable(s) {
+    var set = {};
+    Object.keys(s.settings).forEach(function (k) { if (k !== 'helpline') { set[k] = s.settings[k]; } });
+    return { v: SCHEMA, settings: set, plan: s.plan, sessions: s.sessions, tests: s.tests, diary: s.diary, updates: s.updates, safety: s.safety, pub: s.pub, stamps: s.stamps };
+  }
+  /* Swap in a merged copy of the log without counting it as a change made here */
+  function applyState(next) {
+    state = next;
+    lastParts = explode(state);
+    try { localStorage.setItem(KEY, JSON.stringify(state)); storageOk = true; } catch (e) { storageOk = false; }
+    T.drafts = {}; T.testDrafts = {};
+    if (!tool && !typing()) { refresh(); }
+  }
+  function pull(tok, tries) {
+    return fsGet('private/state', tok).then(function (remote) {
+      if (tool || typing()) { var w = new Error('later'); w.later = true; throw w; }
+      var R = null, needPush = false, how;
+      if (remote) {
+        if (typeof remote.json !== 'string') { throw new Error('remote copy unreadable'); }
+        R = migrate(JSON.parse(remote.json));
+      }
+      if (R && remote.rev !== meta.base) {
+        how = meta.base == null ? 'join' : meta.dirty ? 'merge' : 'adopt';
+        var next = mergeStates(state, R, how);
+        needPush = how !== 'adopt' && !sameParts(next, R);
+        if (!sameParts(next, state)) { applyState(next); }
+        /* Whatever was waiting here has now been folded in, or lost to a newer change */
+        meta.dirty = needPush;
+      } else if (!R) { needPush = true; }
+      return uploadPhotos(tok).then(function () { return publish(tok); }).then(function () {
+        if (!needPush && !meta.dirty) { meta.base = remote ? remote.rev : null; putMeta(); return null; }
+        var snap = seq, rev = Math.max(Date.now(), (remote ? +remote.rev || 0 : 0) + 1), json = JSON.stringify(syncable(state));
+        if (json.length > 950000) { var big = new Error('too big'); big.big = true; throw big; }
+        var wr = wSet('private/state', { json: json, rev: rev, v: SCHEMA });
+        wr.currentDocument = remote ? { updateTime: remote._t } : { exists: false };
+        return fsCommit([wr], tok).then(function () {
+          meta.base = rev; meta.dirty = seq !== snap; putMeta();
+        }, function (e) {
+          /* Another device saved in the meantime. Fetch its copy and go round again. */
+          if ((e.code === 'FAILED_PRECONDITION' || e.code === 'ABORTED' || e.code === 'ALREADY_EXISTS' || e.status === 409) && tries < 3) { return pull(tok, tries + 1); }
+          throw e;
+        });
+      });
+    });
+  }
+  function uploadPhotos(tok) {
+    var job = Promise.resolve();
+    meta.up.slice().forEach(function (id) {
+      job = job.then(function () { return photoGet(id); }).then(function (p) {
+        if (!p) { meta.up = meta.up.filter(function (x) { return x !== id; }); putMeta(); return null; }
+        return fsCommit([wSet('private/state/photos/' + id, { data: p.data, w: p.w, h: p.h })], tok).then(function () { meta.up = meta.up.filter(function (x) { return x !== id; }); putMeta(); });
+      });
+    });
+    meta.gone.slice().forEach(function (id) {
+      job = job.then(function () { return fsCommit([wDel('private/state/photos/' + id)], tok); }).then(function () { meta.gone = meta.gone.filter(function (x) { return x !== id; }); putMeta(); });
+    });
+    return job;
+  }
+
+  /* ----- What supporters can see. Built from the log, but only ever from the parts listed here. ----- */
+  /* Session names that are fine to show. Anything else, chemo, away and cancelled days included, is a rest day. */
+  var PUBLIC_KIND = { strengthA: 1, strengthB: 1, bag: 1, chair: 1, band: 1, long: 1, easy: 1, yoga: 1, test: 1, race: 1 };
+  function publicDay(iso, now) {
+    var p = dayPlan(iso), show = PUBLIC_KIND[p.kind] && !p.cancelled && !p.away;
+    return { d: iso, t: show ? p.title : 'Rest day', done: !!(show && iso <= now && isDoneDay(p)) };
+  }
+  function buildSummary() {
+    var now = realToday(), done = 0, wk = { done: 0, planned: 0 }, long = [], arms = [], c, cur = clamp(calWeekOf(now), -1, P.weeks.length - 1);
+    Object.keys(state.sessions).forEach(function (k) { if (state.sessions[k].status === 'done' && k <= now) { done++; } });
+    P.tests.forEach(function (t) { if (testSaved(t.id) && state.tests[t.id].date <= now) { done++; } });
+    var days = now < P.start || now > P.race ? [] : weekDates(now).map(function (d) { return publicDay(d, now); });
+    days.forEach(function (x) { if (x.t !== 'Rest day' && x.t !== P.sessions.yoga.title) { wk.planned++; if (x.done) { wk.done++; } } });
+    for (c = 0; c <= cur; c++) {
+      var W = P.weeks[planWeekFor(c)], mon = weekStart(c), secs = 0, i, L;
+      if (!W.long) { continue; }
+      for (i = 0; i < 7; i++) {
+        L = state.sessions[addDays(mon, i)];
+        if (L && L.kind === 'long' && L.status === 'done' && L.push && L.push.secs && addDays(mon, i) <= now) { secs += L.push.secs; }
+      }
+      long.push({ d: mon, plan: W.long, done: Math.round(secs / 60) });
+    }
+    P.tests.forEach(function (t) {
+      var r = state.tests[t.id];
+      if (r && r.saved && r.date <= now && (r.armL != null || r.armR != null)) { arms.push({ n: t.name, d: r.date, l: r.armL != null ? r.armL : null, r: r.armR != null ? r.armR : null }); }
+    });
+    var rs = state.settings.raised;
+    return { v: 1, start: P.start, race: P.race, done: done, wk: wk, days: days, long: long, arms: arms, jg: jgClean(state.settings.jgUrl), raised: rs ? { amt: rs.amt, date: rs.date } : null, intro: state.settings.intro };
+  }
+  function jgClean(u) { u = typeof u === 'string' ? u.trim() : ''; return /^https:\/\/(www\.)?justgiving\.com\/[A-Za-z0-9\/_.~%-]{1,200}$/.test(u) ? u : ''; }
+  function h32(s) { var h = 5381, i; for (i = 0; i < s.length; i++) { h = ((h << 5) + h + s.charCodeAt(i)) | 0; } return (h >>> 0).toString(36) + '.' + s.length; }
+  function pubItems() {
+    var m = {};
+    state.diary.forEach(function (e) { if (e.shared) { m[e.id] = { kind: 'diary', text: e.text, date: e.date, time: e.time, feeling: e.feeling, energy: e.energy || 0, pid: e.photo || '', alt: e.alt || '' }; } });
+    state.updates.forEach(function (u) { m[u.id] = { kind: 'update', text: u.text, date: u.date, time: u.time, feeling: 0, energy: 0, pid: u.photo || '', alt: u.alt || '' }; });
+    return m;
+  }
+  function publish(tok) {
+    var want = pubItems(), have = state.pub, next = {}, changed = false, job = Promise.resolve();
+    Object.keys(have).forEach(function (k) { next[k] = have[k]; });
+    function fin() { if (changed) { state.pub = next; save(); } }
+    Object.keys(have).forEach(function (id) {
+      if (id === '~sum' || own(want, id)) { return; }
+      job = job.then(function () { return fsCommit([wDel('public_updates/' + id + '/photo/main'), wDel('cheers/' + id), wDel('public_updates/' + id)], tok); }).then(function () { delete next[id]; changed = true; });
+    });
+    Object.keys(want).forEach(function (id) {
+      var it = want[id];
+      job = job.then(function () { return it.pid ? photoData(it.pid, tok) : null; }).then(function (ph) {
+        var doc = { kind: it.kind, text: it.text, date: it.date, time: it.time, feeling: it.feeling, energy: it.energy, photo: !!ph, alt: ph ? it.alt : '', pw: ph ? ph.w : 0, ph: ph ? ph.h : 0, at: +id.slice(1) || 0 };
+        var hash = h32(JSON.stringify(doc) + '|' + (ph ? it.pid : ''));
+        if (have[id] === hash) { return null; }
+        return fsCommit([wSet('public_updates/' + id, doc), ph ? wSet('public_updates/' + id + '/photo/main', { data: ph.data }) : wDel('public_updates/' + id + '/photo/main')], tok).then(function () { next[id] = hash; changed = true; });
+      });
+    });
+    job = job.then(function () {
+      var json = JSON.stringify(buildSummary()), hash = h32(json);
+      if (have['~sum'] === hash) { return null; }
+      return fsCommit([wSet('public_progress/summary', { json: json, at: Date.now() })], tok).then(function () { next['~sum'] = hash; changed = true; });
+    });
+    return job.then(fin, function (e) { fin(); throw e; });
+  }
+
+  /* ----- The supporter page: what anyone with the link can see ----- */
+  var sup = lsGet(SUPKEY);
+  if (!sup || typeof sup !== 'object') { sup = {}; }
+  sup = { cheered: sup.cheered && typeof sup.cheered === 'object' && !Array.isArray(sup.cheered) ? sup.cheered : {}, sent: Array.isArray(sup.sent) ? sup.sent.filter(function (t) { return typeof t === 'number'; }).slice(-10) : [], name: typeof sup.name === 'string' ? sup.name.slice(0, 40) : '' };
+  function putSup() { lsSet(SUPKEY, sup); }
+  var S = { st: 'idle', err: '', busy: false, sum: null, ups: [], cheers: {}, cms: [], hidden: [], hidOpen: false, at: 0, nUp: 5, nCm: 15, moreUp: false, moreCm: false, photos: {}, live: null, liveAt: 0 };
+  var INTRO = 'Mark Brown is training for the ' + P.raceName + ' on ' + fmtFull(P.race) + '. He will do it in a day wheelchair, sharing the push with his friend Steve, to raise money for Pancreatic Cancer UK.';
+  function supLink() { return location.origin + location.pathname + '#/supporters'; }
+  function money(n) { try { return '£' + Number(n).toLocaleString('en-GB', { maximumFractionDigits: 2 }); } catch (e) { return '£' + num(n); } }
+  function dayMonth(iso) { var d = toDate(iso); return d.getUTCDate() + ' ' + MO[d.getUTCMonth()]; }
+  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  /* Everything read from the public collections is checked before it is used */
+  function cleanSum(j) {
+    if (!j || typeof j !== 'object') { return null; }
+    function n(x, max) { x = +x; return isFinite(x) && x >= 0 ? Math.min(x, max) : 0; }
+    function str(x, max) { return typeof x === 'string' ? x.slice(0, max) : ''; }
+    var wk = j.wk && typeof j.wk === 'object' ? j.wk : {};
+    var o = { done: Math.round(n(j.done, 9999)), wk: { done: Math.round(n(wk.done, 14)), planned: Math.round(n(wk.planned, 14)) }, days: [], long: [], arms: [], jg: jgClean(j.jg), raised: null, intro: str(j.intro, 600) };
+    (Array.isArray(j.days) ? j.days : []).slice(0, 7).forEach(function (d) { if (d && isIso(d.d)) { o.days.push({ d: d.d, t: str(d.t, 60) || 'Rest day', done: d.done === true }); } });
+    (Array.isArray(j.long) ? j.long : []).slice(0, 30).forEach(function (d) { if (d && isIso(d.d)) { o.long.push({ d: d.d, plan: Math.round(n(d.plan, 600)), done: Math.round(n(d.done, 600)) }); } });
+    (Array.isArray(j.arms) ? j.arms : []).slice(0, 6).forEach(function (d) { if (d && isIso(d.d)) { o.arms.push({ n: str(d.n, 40), d: d.d, l: d.l == null ? null : n(d.l, 99), r: d.r == null ? null : n(d.r, 99) }); } });
+    if (j.raised && typeof j.raised === 'object' && isFinite(+j.raised.amt) && +j.raised.amt >= 0 && isIso(j.raised.date)) { o.raised = { amt: Math.min(+j.raised.amt, 1e8), date: j.raised.date }; }
+    return o;
+  }
+  function isUpId(id) { return typeof id === 'string' && /^[du]\d{6,20}$/.test(id); }
+  function cleanUp(d) {
+    if (!d || !isUpId(d._id)) { return null; }
+    return { id: d._id, kind: d.kind === 'diary' ? 'diary' : 'update', text: typeof d.text === 'string' ? d.text.slice(0, 2000) : '', date: isIso(d.date) ? d.date : '', time: /^\d\d:\d\d$/.test(d.time) ? d.time : '',
+      feeling: d.feeling >= 1 && d.feeling <= 5 ? Math.round(d.feeling) : 0, energy: d.energy >= 1 && d.energy <= 5 ? Math.round(d.energy) : 0, photo: d.photo === true, alt: typeof d.alt === 'string' ? d.alt.slice(0, 160) : '',
+      pw: d.pw > 0 && d.pw < 5000 ? Math.round(d.pw) : 0, ph: d.ph > 0 && d.ph < 5000 ? Math.round(d.ph) : 0 };
+  }
+  function cleanCm(d) {
+    if (!d || !/^[A-Za-z0-9_-]{1,60}$/.test(d._id) || typeof d.name !== 'string' || typeof d.message !== 'string') { return null; }
+    return { id: d._id, name: d.name.slice(0, 40), message: d.message.slice(0, 500), at: +d.at || 0 };
+  }
+  function loadPublic(force) {
+    if (cfgState !== 'ok' || S.busy) { return; }
+    if (!force && S.st === 'ok' && Date.now() - S.at < 60000) { return; }
+    var first = S.st !== 'ok';
+    if (first) { S.st = 'loading'; }
+    S.busy = true;
+    Promise.all([fsGet('public_progress/summary'), fsQuery('public_updates', S.nUp + 1), fsQuery('comments', S.nCm + 1)]).then(function (r) {
+      var sum = null;
+      try { sum = r[0] && typeof r[0].json === 'string' ? cleanSum(JSON.parse(r[0].json)) : null; } catch (e) { sum = null; }
+      S.sum = sum;
+      S.moreUp = r[1].length > S.nUp; S.ups = r[1].slice(0, S.nUp).map(cleanUp).filter(Boolean);
+      S.moreCm = r[2].length > S.nCm; S.cms = r[2].slice(0, S.nCm).map(cleanCm).filter(Boolean);
+      return S.ups.length ? fsBatch(S.ups.map(function (u) { return 'cheers/' + u.id; })).catch(function () { return []; }) : [];
+    }).then(function (ch) {
+      S.cheers = {};
+      ch.forEach(function (c) { if (isUpId(c._id) && c.n > 0) { S.cheers[c._id] = Math.round(c.n); } });
+      S.st = 'ok'; S.err = ''; S.at = Date.now();
+    }, function (e) {
+      if (first) { S.st = 'err'; }
+      S.err = e && e.net ? 'net' : e && e.status === 403 ? 'closed' : e && e.status === 429 ? 'busy' : 'other';
+    }).then(function () {
+      S.busy = false;
+      paintPublic();
+      loadLive();
+      if (isOwner()) { loadHidden(); }
+    });
+  }
+  function loadHidden() {
+    getToken().then(function (tok) { return fsQuery('hidden', 50, tok, 'private/state'); }).then(function (rows) {
+      S.hidden = rows.map(cleanCm).filter(Boolean);
+      if (route.name === 'today' && !tool) { paintRegion('supporters'); }
+    }, nothing);
+  }
+  /* JustGiving's own running total, if an app ID is in config.js and their service answers */
+  function loadLive() {
+    var m = S.sum && S.sum.jg ? /justgiving\.com\/(?:fundraising\/|page\/)?([A-Za-z0-9_-]{1,120})\/?$/.exec(S.sum.jg) : null;
+    if (!CFG || !CFG.jg || !m || Date.now() - S.liveAt < 300000) { return; }
+    S.liveAt = Date.now();
+    http('https://api.justgiving.com/' + CFG.jg + '/v1/fundraising/pages/' + m[1], { accept: 'application/json', wait: 8000 }).then(function (d) {
+      var amt = d ? parseFloat(d.grandTotalRaisedExcludingGiftAid) : NaN;
+      if (isFinite(amt) && amt >= 0) { S.live = { amt: amt }; paintPublic(); }
+    }, nothing);
+  }
+  function paintPublic() {
+    if (route.name === 'supporters') { paintSup(); }
+    else if (route.name === 'today') {
+      var sl = $('#sl-supporters');
+      if (sl) { setText(sl, supSlice()); }
+      if (!tool) { paintRegion('supporters'); }
+    }
+  }
+  /* The few words beside the Supporters heading on Today */
+  function supSlice() {
+    if (cfgState !== 'ok') { return 'No comments yet'; }
+    if (!isOwner()) { return signedIn() ? 'One step to go' : 'Sign in to switch on'; }
+    if (S.st !== 'ok') { return S.st === 'err' ? 'Could not check' : 'Checking...'; }
+    var n = S.cms.length;
+    return !n ? 'No comments yet' : S.moreCm ? 'Over ' + n + ' comments' : n + (n === 1 ? ' comment' : ' comments');
+  }
+  function supState() {
+    if (cfgState === 'wait' || S.st === 'loading' || (cfgState === 'ok' && S.st === 'idle')) { return 'loading'; }
+    if (cfgState !== 'ok') { return 'off'; }
+    return S.st === 'err' ? 'err' : 'ok';
+  }
+  function viewSupporters() {
+    return '<div class="sup"><div class="sup-a">' +
+      '<div class="card sup-hero"><div class="card-pad"><h2 tabindex="-1">Mark\'s road to the ' + esc(P.raceName.replace(/^adidas /, '')) + '</h2><div id="sp-top" class="sup-part">' + supTop() + '</div></div></div>' +
+      '<section class="card" aria-labelledby="sp-ph"><div class="card-pad"><h3 class="sub-h" id="sp-ph">Progress</h3><div id="sp-prog" class="sup-part">' + supProgress() + '</div></div></section></div>' +
+      '<div class="sup-b"><section class="card" aria-labelledby="sp-uh"><div class="card-pad"><h3 class="sub-h" id="sp-uh">Updates from Mark</h3><div id="sp-feed" class="sup-part">' + supFeed() + '</div></div></section>' +
+      '<section class="card" aria-labelledby="sp-ch"><div class="card-pad"><h3 class="sub-h" id="sp-ch">Leave a comment</h3>' + commentForm() +
+      '<h3 class="sub-h" id="sp-lh">Comments</h3><div id="sp-cms" class="sup-part">' + supComments() + '</div></div></section></div>' +
+      '<p class="sup-own">' + (mine() ? '<a class="link-btn" href="#/">Back to my training</a>' : '<a class="link-btn" href="#/settings">Mark\'s sign-in</a>') + '</p></div>';
+  }
+  function supTop() {
+    var t = realToday(), togo = diffDays(P.race, t), sum = S.sum, h = '';
+    h += '<p class="sup-intro">' + esc(sum && sum.intro ? sum.intro : INTRO) + '</p>';
+    h += '<div class="laser"><div class="laser-in count-card">' +
+      (togo > 0 ? '<span class="big" data-count="' + togo + '" data-ck="sp-togo">' + togo + '</span><span><strong>' + (togo === 1 ? 'day' : 'days') + ' to race day</strong></span>'
+        : togo === 0 ? '<span class="big">Today</span><span><strong>Race day</strong></span>'
+          : '<span class="big">Done</span><span><strong>Race day has been</strong></span>') +
+      '<span class="muted small">' + esc(fmtFull(P.race)) + ' · ' + esc(P.raceName) + '</span></div></div>';
+    if (sum && sum.jg) {
+      h += '<a class="btn donate" href="' + esc(sum.jg) + '" target="_blank" rel="noopener noreferrer">' + ic('heart', 22) + '<span>Donate on JustGiving<span class="vh"> (opens in a new tab)</span></span>' + ic('ext', 18) + '</a>';
+    }
+    if (S.live) { h += '<p class="raised">Raised so far: <strong>' + esc(money(S.live.amt)) + '</strong> <span class="muted">(live from JustGiving)</span></p>'; }
+    else if (sum && sum.raised) { h += '<p class="raised">Raised so far: <strong>' + esc(money(sum.raised.amt)) + '</strong> <span class="muted">(updated ' + esc(dayMonth(sum.raised.date)) + ')</span></p>'; }
+    return h;
+  }
+  function supErr() {
+    var why = S.err === 'net' ? 'Could not load the latest. Check your connection and try again.' : S.err === 'closed' ? 'The supporter page is not open yet. Please come back soon.' : S.err === 'busy' ? 'The page is very busy today. Please try again tomorrow.' : 'Could not load the latest. Please try again in a minute.';
+    return note('warn', esc(why), 'info') + '<button class="btn ghost" data-act="sup-retry">Try again</button>';
+  }
+  function supProgress() {
+    var st = supState(), sum = S.sum, t = realToday(), h = '';
+    if (st === 'loading') { return '<p class="muted" role="status">Loading the latest from Mark...</p>'; }
+    if (st === 'off') { return '<p class="muted">The supporter page is not switched on yet.</p>'; }
+    if (st === 'err') { return supErr(); }
+    if (!sum) { return '<p class="muted">Mark\'s progress will appear here once he starts logging his training.</p>'; }
+    h += '<div class="stats"><div class="stat"><span class="big" data-count="' + sum.done + '" data-ck="sp-done">' + sum.done + '</span><span class="lab">Sessions completed</span></div>' +
+      (sum.days.length ? '<div class="stat">' + ring(sum.wk.done, sum.wk.planned, sum.wk.done + ' of ' + sum.wk.planned + ' sessions done this week') + '<span class="lab">Sessions this week</span></div>' : '') + '</div>';
+    if (sum.days.length) {
+      h += '<div><h4 class="sub-h">This week</h4><ul class="wk">' + sum.days.map(function (d) {
+        return '<li' + (d.d === t ? ' class="now"' : '') + '><span class="wk-d">' + WD3[dow(d.d)] + ' ' + toDate(d.d).getUTCDate() + '</span><span class="wk-t">' + esc(d.t) + '</span>' +
+          (d.done ? '<span class="status st-done">' + ic('tick', 16) + 'Done</span>' : d.d === t ? '<span class="tag">Today</span>' : '') + '</li>';
+      }).join('') + '</ul></div>';
+    }
+    h += '<div><h4 class="sub-h">Long pushes</h4>';
+    if (!sum.long.length) { h += '<p class="muted">Mark\'s long pushes in the chair will show here, week by week.</p>'; }
+    else {
+      h += '<ul class="bars">' + sum.long.map(function (x) {
+        var pct = x.plan ? clamp(Math.round(x.done / x.plan * 100), 0, 100) : 0;
+        return '<li><span class="b-l">Week of ' + esc(dayMonth(x.d)) + '</span><span class="b-t" aria-hidden="true"><span class="b-f" style="width:' + pct + '%"></span></span><span class="b-v">' +
+          (x.done ? x.done + ' of ' + x.plan + ' minutes' : x.plan + ' minutes planned') + '</span></li>';
+      }).join('') + '</ul>';
+    }
+    h += '</div><div><h4 class="sub-h">Building the buildings</h4>';
+    if (!sum.arms.length) { h += '<p class="muted">Mark\'s upper arm measurements will show here after his first test.</p>'; }
+    else {
+      var a0 = sum.arms[0];
+      var diff = function (now, then) { var d = +(now - then).toFixed(1); return d > 0 ? 'up ' + num(d) + ' cm' : d < 0 ? 'down ' + num(-d) + ' cm' : 'no change'; };
+      h += '<p class="muted small">Upper arm size at each test.</p><ul class="bars arms">' + sum.arms.map(function (a, i) {
+        var bits = [];
+        if (a.l != null) { bits.push('Left ' + num(a.l) + ' cm'); }
+        if (a.r != null) { bits.push((bits.length ? 'right ' : 'Right ') + num(a.r) + ' cm'); }
+        var since = [];
+        if (i > 0 && a.l != null && a0.l != null) { since.push('left ' + diff(a.l, a0.l)); }
+        if (i > 0 && a.r != null && a0.r != null) { since.push('right ' + diff(a.r, a0.r)); }
+        return '<li><span class="b-l">' + esc(a.n) + '<small>' + esc(fmtDay(a.d)) + '</small></span><span class="b-v">' + esc(bits.join(', ')) + (since.length ? '<small>Since the start: ' + esc(since.join(', ')) + '</small>' : '') + '</span></li>';
+      }).join('') + '</ul>';
+    }
+    return h + '</div>';
+  }
+  function feedItem(u) {
+    var cheered = !!sup.cheered[u.id], n = S.cheers[u.id] || 0, alt = u.alt || 'Photo with this ' + (u.kind === 'diary' ? 'diary entry' : 'update'), got = S.photos[u.id];
+    return '<li class="entry" data-sid="up:' + u.id + '"><div class="entry-h">' +
+      (u.kind === 'diary' && u.feeling ? face(u.feeling, 22) + '<span>Feeling ' + FEEL[u.feeling - 1].toLowerCase() + '</span>' + (u.energy ? '<span class="tag">Energy ' + u.energy + ' of 5</span>' : '') : '<span>Update</span>') +
+      '<span class="when">' + esc(u.date ? fmtDay(u.date) : '') + (u.time ? ', ' + esc(u.time) : '') + '</span></div>' +
+      (u.text ? '<p>' + esc(u.text) + '</p>' : '') +
+      (u.photo ? (got ? '<div class="ph" data-got="1"><img src="' + esc(got) + '" alt="' + esc(alt) + '"></div>'
+        : '<div class="ph" data-pp="' + u.id + '" data-alt="' + esc(alt) + '"' + (u.pw && u.ph ? ' style="aspect-ratio:' + u.pw + '/' + u.ph + '"' : '') + '><span class="muted small">Photo loading...</span></div>') : '') +
+      '<div class="cheer-row"><button class="cheer" data-act="cheer" data-id="' + u.id + '" aria-pressed="' + cheered + '">' + ic('heart', 20) + '<span class="cheer-w">' + (cheered ? 'Cheered' : 'Cheer') + '</span><span class="cheer-n">' + n + '<span class="vh"> so far</span></span></button><span class="cheer-e" role="status"></span></div></li>';
+  }
+  function supFeed() {
+    var st = supState();
+    if (st === 'loading') { return '<p class="muted">Loading...</p>'; }
+    if (st !== 'ok') { return '<p class="muted">Mark\'s updates will appear here.</p>'; }
+    if (!S.ups.length) { return '<p class="muted">Mark\'s updates, and the diary entries he chooses to share, will appear here.</p>'; }
+    return '<ul class="entries">' + S.ups.map(feedItem).join('') + '</ul>' + (S.moreUp && S.nUp < 45 ? '<button class="btn ghost" data-act="sup-more-up">Show earlier updates</button>' : '');
+  }
+  function supComments() {
+    var st = supState();
+    if (st === 'loading') { return '<p class="muted">Loading...</p>'; }
+    if (st !== 'ok') { return '<p class="muted">Comments will appear here.</p>'; }
+    if (!S.cms.length) { return '<p class="muted">No comments yet. Yours could be the first.</p>'; }
+    return '<ul class="entries">' + S.cms.map(function (c) {
+      return '<li class="entry" data-sid="cm:' + c.id + '"><div class="entry-h"><span>' + esc(c.name) + '</span><span class="when">' + esc(c.at ? cap(fmtStamp(c.at)) : 'Just now') + '</span></div><p>' + esc(c.message) + '</p></li>';
+    }).join('') + '</ul>' + (S.moreCm && S.nCm < 45 ? '<button class="btn ghost" data-act="sup-more-cm">Show more comments</button>' : '');
+  }
+  function commentForm() {
+    var c = T.cm || (T.cm = { name: sup.name || '', message: '' });
+    return '<form class="cform" data-form="comment" novalidate>' +
+      '<div class="hp" aria-hidden="true"><label>Leave this box empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>' +
+      '<div><div class="field-l"><label for="cm-name">Your name</label><small id="cm-name-n">' + c.name.length + ' of 40</small></div>' +
+      '<input id="cm-name" data-act="cm-name" name="name" type="text" maxlength="40" autocomplete="name" value="' + esc(c.name) + '" aria-describedby="cm-name-n cm-name-e"><p class="ferr" id="cm-name-e"></p></div>' +
+      '<div><div class="field-l"><label for="cm-msg">Your message</label><small id="cm-msg-n">' + c.message.length + ' of 500</small></div>' +
+      '<textarea id="cm-msg" data-act="cm-msg" name="message" maxlength="500" rows="4" aria-describedby="cm-msg-n cm-msg-e">' + esc(c.message) + '</textarea><p class="ferr" id="cm-msg-e"></p></div>' +
+      '<p class="cstat" id="cm-stat" role="status"></p>' +
+      '<button class="btn" type="submit" id="cm-go">Post comment</button>' +
+      '<p class="muted small">Anyone who opens this page can see your name and message. Mark can remove comments.</p></form>';
+  }
+  function paintSup(part) {
+    if (route.name !== 'supporters') { return; }
+    var m = { top: ['#sp-top', supTop], prog: ['#sp-prog', supProgress], feed: ['#sp-feed', supFeed], cms: ['#sp-cms', supComments] };
+    Object.keys(m).forEach(function (k) {
+      var host = $(m[k][0]);
+      if ((part && part !== k) || !host) { return; }
+      var key = host.contains(document.activeElement) ? keyOf(document.activeElement) : null;
+      host.innerHTML = m[k][1]();
+      stagger(host); countUp(host); fillRings(host);
+      if (key) { focusKey(key, host); }
+    });
+    watchLasers(); watchPhotos();
+  }
+  var phIO = null;
+  function watchPhotos() {
+    var boxes = $$('[data-pp]:not([data-got])');
+    if (!boxes.length) { return; }
+    if (!window.IntersectionObserver) { boxes.forEach(pubPhoto); return; }
+    if (!phIO) { phIO = new IntersectionObserver(function (list) { list.forEach(function (en) { if (en.isIntersecting) { phIO.unobserve(en.target); pubPhoto(en.target); } }); }, { rootMargin: '300px' }); }
+    boxes.forEach(function (b) { phIO.observe(b); });
+  }
+  function pubPhoto(box) {
+    var id = box.dataset.pp;
+    if (box.dataset.got || !isUpId(id)) { return; }
+    box.dataset.got = '1';
+    (S.photos[id] ? Promise.resolve(S.photos[id]) : fsGet('public_updates/' + id + '/photo/main').then(function (d) {
+      if (!okPhoto(d)) { throw new Error('no photo'); }
+      S.photos[id] = d.data;
+      return d.data;
+    })).then(function (data) {
+      if (!box.isConnected) { return; }
+      var im = document.createElement('img');
+      im.alt = box.dataset.alt || 'Photo';
+      im.src = data;
+      box.textContent = ''; box.appendChild(im);
+    }, function () { if (box.isConnected) { box.textContent = 'The photo could not be loaded.'; } });
+  }
+  function paintCheer(id, problem) {
+    $$('[data-act="cheer"]').forEach(function (b) {
+      if (b.dataset.id !== id) { return; }
+      var on = !!sup.cheered[id], w = $('.cheer-w', b), n = $('.cheer-n', b), e = b.parentNode ? $('.cheer-e', b.parentNode) : null;
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      if (w) { w.textContent = on ? 'Cheered' : 'Cheer'; }
+      if (n) { n.innerHTML = (S.cheers[id] || 0) + '<span class="vh"> so far</span>'; }
+      if (e) { e.textContent = problem || ''; }
+    });
+  }
+  /* A basic word filter. The list is stored scrambled so the words are not sitting in the code. */
+  var RUDE = null;
+  function rot13(s) { return s.replace(/[a-z]/g, function (c) { return String.fromCharCode((c.charCodeAt(0) - 97 + 13) % 26 + 97); }); }
+  function rude(text) {
+    if (!RUDE) {
+      RUDE = new RegExp('(^|[^a-z])((' + rot13('shpx zbgures phag jnax gjng avttre avttn snttbg ergneq fcnfgvp fyhg juber').split(' ').join('|') + ')|(' +
+        rot13('xlf cnxv cnxvf').split(' ').join('|') + ')(?![a-z])|' + rot13('xvyy lbhefrys') + ')');
+    }
+    var swap = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '@': 'a', '$': 's', '!': 'i' };
+    return RUDE.test(String(text).toLowerCase().replace(/[01345@$!]/g, function (c) { return swap[c]; }).replace(/\s+/g, ' '));
+  }
+  function cstat(text, kind) { var st = $('#cm-stat'); if (st) { st.className = 'cstat' + (kind ? ' ' + kind : ''); st.textContent = text; } }
+  function sendComment(form) {
+    var nm = $('#cm-name'), ms = $('#cm-msg'), go = $('#cm-go'), bad = null;
+    if (!nm || !ms || T.cmBusy) { return; }
+    var name = nm.value.replace(/\s+/g, ' ').trim(), msg = ms.value.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    function fail(el, id, why) { el.setAttribute('aria-invalid', 'true'); $('#' + id).textContent = why; if (!bad) { bad = el; } }
+    nm.removeAttribute('aria-invalid'); ms.removeAttribute('aria-invalid');
+    $('#cm-name-e').textContent = ''; $('#cm-msg-e').textContent = ''; cstat('');
+    if (!name) { fail(nm, 'cm-name-e', 'Type your name.'); }
+    else if (name.length > 40) { fail(nm, 'cm-name-e', 'Your name is too long. 40 characters at most.'); }
+    else if (rude(name)) { fail(nm, 'cm-name-e', 'Please use a different name.'); }
+    if (!msg) { fail(ms, 'cm-msg-e', 'Type a message.'); }
+    else if (msg.length > 500) { fail(ms, 'cm-msg-e', 'Your message is too long. 500 characters at most.'); }
+    else if (rude(msg)) { fail(ms, 'cm-msg-e', 'Please keep it kind. One of the words is not allowed here.'); }
+    if (bad) { bad.focus(); return; }
+    var now = Date.now();
+    sup.sent = sup.sent.filter(function (t) { return now - t < 600000 && t <= now; });
+    if (sup.sent.length >= 3) {
+      var mins = Math.max(1, Math.ceil((600000 - (now - sup.sent[0])) / 60000));
+      cstat('You have posted 3 comments in the last 10 minutes. You can post again in ' + mins + (mins === 1 ? ' minute.' : ' minutes.'), 'warn');
+      return;
+    }
+    function after(real, id) {
+      if (real) { sup.sent.push(Date.now()); S.cms.unshift({ id: id, name: name, message: msg, at: Date.now() }); }
+      sup.name = name; putSup();
+      T.cm = { name: name, message: '' };
+      ms.value = ''; $('#cm-msg-n').textContent = '0 of 500';
+      paintSup('cms');
+      cstat('Thank you. Your comment is posted.', 'ok');
+    }
+    /* A box people cannot see was filled in, so this is a robot. Say thank you and send nothing. */
+    if (form.elements.website && form.elements.website.value) { after(false); return; }
+    var id = newId(), w = wSet('comments/' + id, { name: name, message: msg });
+    w.currentDocument = { exists: false };
+    w.updateTransforms = [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }];
+    T.cmBusy = true; go.textContent = 'Posting...'; go.setAttribute('aria-disabled', 'true');
+    fsCommit([w]).then(function () { after(true, id); }, function (e) {
+      cstat(e && e.net ? 'No connection just now. Your message is still here. Try again in a moment.' : e && e.status === 429 ? 'The page is very busy today. Please try again tomorrow.' : 'That did not go through. Please try again.', 'warn');
+    }).then(function () { T.cmBusy = false; if (go.isConnected) { go.textContent = 'Post comment'; go.removeAttribute('aria-disabled'); } });
+  }
+
+  /* ----- Mark's side: posting updates, moderating comments, signing in ----- */
+  function here() { return route.name === 'settings' ? 'settings:sync' : 'supporters'; }
+  function copyText(text) {
+    function old() {
+      var ta = document.createElement('textarea'), ok = false;
+      ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.remove();
+      return ok;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) { return navigator.clipboard.writeText(text).then(function () { return true; }, old); }
+    return Promise.resolve(old());
+  }
+  /* A message about something that finished in the background */
+  function report(r, text, kind) {
+    flash(r, text, kind);
+    if (tool) { return; }
+    if (route.name === 'today') { paintRegion(r === 'feel' ? 'feel' : 'supporters'); } else { refresh(); }
+    settle();
+  }
+  function ownCm(c, hid) {
+    var conf = T.confirm === 'cm:' + c.id, who = esc(c.name);
+    return '<li class="entry" data-sid="ocm:' + esc(c.id) + '"><div class="entry-h"><span>' + who + '</span>' + (hid ? '<span class="tag">' + ic('lock', 15) + 'Hidden</span>' : '') +
+      '<span class="when">' + esc(c.at ? cap(fmtStamp(c.at)) : '') + '</span></div><p>' + esc(c.message) + '</p>' +
+      (conf ? '<div class="btn-row" role="group" aria-label="Delete this comment for good?"><button class="btn slim danger" data-act="cm-del" data-id="' + esc(c.id) + '"' + (hid ? ' data-h="1"' : '') + '>Delete it</button><button class="btn slim quiet" data-act="cm-keep" data-id="' + esc(c.id) + '"' + (hid ? ' data-h="1"' : '') + '>Keep it</button></div>'
+        : '<div class="btn-row"><button class="btn slim ghost" data-act="' + (hid ? 'cm-show' : 'cm-hide') + '" data-id="' + esc(c.id) + '" aria-label="' + (hid ? 'Show again' : 'Hide') + ': comment from ' + who + '">' + (hid ? 'Show again' : 'Hide') + '</button>' +
+          '<button class="btn slim quiet" data-act="cm-ask" data-id="' + esc(c.id) + '"' + (hid ? ' data-h="1"' : '') + ' aria-label="Delete: comment from ' + who + '">Delete</button></div>') + '</li>';
+  }
+  function regionSupporters() {
+    var h = '';
+    if (T.msg && T.msg.r === 'supporters') { h += mnote(T.msg.kind || 'ok', esc(T.msg.text)); }
+    if (cfgState !== 'ok') {
+      return h + '<p>Comments and cheers from supporters will appear here once the supporter page is live.</p>' +
+        '<p class="muted">Nothing you log is shared with anyone yet.</p>';
+    }
+    if (!isOwner()) {
+      return h + '<p>' + (signedIn() ? 'Nearly there. Finish the last step in Settings to switch the supporter page on.' : 'Sign in to post updates, share diary entries and see comments.') + '</p>' +
+        '<a class="btn ghost" href="#/settings">' + (signedIn() ? 'Finish in Settings' : 'Sign in in Settings') + '</a>' +
+        '<p class="muted">Nothing you log is shared unless you choose to share it.</p>';
+    }
+    h += '<button class="btn" data-act="up-new">' + ic('pen', 22) + 'Post an update</button>';
+    h += '<div class="btn-row"><a class="btn ghost slim" href="#/supporters">See the supporter page</a><button class="btn ghost slim" data-act="sup-copy">' + ic('copy', 18) + 'Copy the link to share</button></div>';
+    h += '<p class="muted small" id="sync-line" role="status">' + esc(syncLine()) + '</p>';
+    var ups = state.updates.slice().reverse().slice(0, 8);
+    h += '<div><h4 class="sub-h">Your updates</h4>';
+    if (!ups.length) { h += '<p class="muted">Updates you post will appear here and on the supporter page.</p>'; }
+    else {
+      h += '<ul class="entries">' + ups.map(function (u) {
+        var conf = T.confirm === 'up:' + u.id, n = S.cheers[u.id] || 0, live = !!state.pub[u.id], id = esc(u.id);
+        return '<li class="entry" data-sid="myup:' + id + '"><div class="entry-h"><span>' + esc(fmtDay(u.date)) + ', ' + esc(u.time) + '</span>' +
+          '<span class="tag">' + ic(live ? 'tick' : 'up', 15) + (live ? 'On the supporter page' : 'Waiting to go up') + '</span>' +
+          (n ? '<span class="tag">' + ic('heart', 15) + n + (n === 1 ? ' cheer' : ' cheers') + '</span>' : '') + '</div>' +
+          '<p>' + esc(u.text) + '</p>' + (u.photo ? '<div class="ph thumb" data-lp="' + esc(u.photo) + '" data-alt="' + esc(u.alt || 'Photo with this update') + '"></div>' : '') +
+          (conf ? '<div class="btn-row" role="group" aria-label="Delete this update? It comes off the supporter page too."><button class="btn slim danger" data-act="up-del" data-id="' + id + '">Delete it</button><button class="btn slim quiet" data-act="up-keep" data-id="' + id + '">Keep it</button></div>'
+            : '<div class="btn-row"><button class="btn slim ghost" data-act="up-copy" data-id="' + id + '">' + ic('copy', 18) + 'Copy text for JustGiving</button><button class="btn slim quiet" data-act="up-ask" data-id="' + id + '" aria-label="Delete the update from ' + esc(fmtDay(u.date)) + ', ' + esc(u.time) + '">Delete</button></div>') + '</li>';
+      }).join('') + '</ul>';
+    }
+    h += '</div><div><h4 class="sub-h">Comments</h4>';
+    if (S.st !== 'ok') { h += '<p class="muted">' + (S.st === 'err' ? 'Comments could not be loaded just now. They will show when you are back online.' : 'Loading comments...') + '</p>'; }
+    else if (!S.cms.length) { h += '<p class="muted">Comments from supporters will appear here.</p>'; }
+    else {
+      h += '<ul class="entries">' + S.cms.map(function (c) { return ownCm(c, false); }).join('') + '</ul>' +
+        (S.moreCm ? '<p class="muted small">These are the newest ' + S.cms.length + '. The supporter page has the rest.</p>' : '');
+    }
+    if (S.hidden.length) {
+      h += '<button class="link-btn" data-act="hid-toggle" aria-expanded="' + !!S.hidOpen + '">Hidden comments (' + S.hidden.length + ')<span class="chev">' + ic('chevD', 18) + '</span></button>';
+      if (S.hidOpen) { h += '<ul class="entries">' + S.hidden.map(function (c) { return ownCm(c, true); }).join('') + '</ul>'; }
+    }
+    return h + '</div>';
+  }
+  function syncCard() {
+    if (cfgState !== 'ok' && cfgState !== 'bad') { return ''; }
+    var s = state.settings, h = '<div class="card"><div class="card-pad"><h3 class="sub-h">Supporters and sync</h3>', end = '</div></div>';
+    var m = T.msg && T.msg.r === 'settings:sync' ? mnote(T.msg.kind || 'ok', esc(T.msg.text)) : '';
+    if (cfgState === 'bad') { return h + note('warn', 'The file js/config.js is there, but the Firebase values in it do not look right. Check them against the setup guide. Until then everything stays on this device.') + end; }
+    var sent = lsGet(SIGNKEY);
+    if (!sent || typeof sent.email !== 'string' || !(Date.now() - sent.at < 6 * 3600000)) { sent = null; }
+    if (!signedIn()) {
+      h += '<p class="muted small">Sign in to back up your log, use it on your other devices and run the supporter page. Nothing is shared with supporters unless you choose to share it.</p>' + m;
+      if (SY.busyLink) { h += '<p role="status">' + esc(SY.busyLink) + '</p>'; }
+      else if (linkCode) { h += note('', 'Nearly there. Type the email address the link was sent to.') + '<button class="btn" data-act="si-finish">Finish signing in</button>'; }
+      else if (sent) {
+        h += note('ok', 'A sign-in link is on its way to ' + esc(sent.email) + '. Open the email on this device and press the link.') +
+          '<p class="muted small">On an iPhone, if you open the app from your home screen, the link opens in Safari instead. If that happens, press and hold the link in the email, choose Copy Link, then paste it here.</p>' +
+          '<div class="btn-row"><button class="btn ghost slim" data-act="si-paste">Paste the link</button><button class="btn quiet slim" data-act="si-again">Start again</button></div>';
+      } else { h += '<button class="btn" data-act="si-open">Sign in with an email link</button>'; }
+      return h + end;
+    }
+    if (!isOwner()) {
+      return h + m + note('warn', 'Signed in as ' + esc(auth.email) + '. One more step: Firebase needs to be told this is you.') +
+        '<p>Your user ID is:</p><p class="uid">' + esc(auth.uid) + '</p>' +
+        '<button class="btn ghost" data-act="uid-copy">' + ic('copy', 20) + 'Copy my user ID</button>' +
+        '<p class="muted small">In the Firebase console, paste it into the rules in place of PASTE_YOUR_USER_ID_HERE (step 4 of the setup guide). Press Publish, wait a minute, then press Check again.</p>' +
+        (SY.busyLink ? '<p role="status">' + esc(SY.busyLink) + '</p>' : '<div class="btn-row"><button class="btn" data-act="own-check">Check again</button><button class="btn quiet" data-act="si-out">Sign out</button></div>') + end;
+    }
+    var rs = s.raised;
+    h += '<p class="tag">' + ic('tick', 16) + 'Signed in as ' + esc(auth.email) + '</p>' + m +
+      '<p class="muted small" id="sync-line" role="status">' + esc(syncLine()) + '</p>' +
+      '<button class="btn ghost" data-act="sync-now">Sync now</button>' +
+      '<div class="rows">' +
+      '<button class="row" data-act="jg-url">' + ic('heart', 20) + '<span class="rl">JustGiving page<small>The Donate button on the supporter page opens it.</small></span><span class="rv ' + (s.jgUrl ? 'text' : 'empty') + '">' + (s.jgUrl ? esc(s.jgUrl.replace(/^https:\/\/(www\.)?/, '')) : 'Add') + '</span></button>' +
+      '<button class="row" data-act="jg-total">' + ic('chart', 20) + '<span class="rl">Raised so far<small>' + (rs ? 'Updated ' + esc(dayMonth(rs.date)) + '. ' : '') + 'Type the total from your JustGiving page.</small></span><span class="rv' + (rs ? '' : ' empty') + '">' + (rs ? esc(money(rs.amt)) : 'Set') + '</span></button>' +
+      '<button class="row" data-act="sup-intro">' + ic('pen', 20) + '<span class="rl">Words at the top of the supporter page<small>Leave it empty to use the standard words.</small></span><span class="rv empty">' + (s.intro ? 'Your words' : 'Standard') + '</span></button></div>' +
+      '<div class="btn-row"><a class="btn ghost slim" href="#/supporters">See the supporter page</a><button class="btn ghost slim" data-act="sup-copy">' + ic('copy', 18) + 'Copy the link to share</button></div>' +
+      '<button class="link-btn" data-act="si-out">Sign out on this device</button>';
+    return h + end;
+  }
+  /* One line of typing, in a tool like everything else */
+  function openField(o) {
+    openTool({
+      title: o.title, okLabel: o.okLabel,
+      body: '<label for="fx">' + esc(o.label) + '</label><input id="fx" data-first type="' + (o.type || 'text') + '"' + (o.mode ? ' inputmode="' + o.mode + '"' : '') + ' autocomplete="' + (o.auto || 'off') + '" autocapitalize="none" spellcheck="false" maxlength="' + (o.max || 200) + '" value="' + esc(o.value || '') + '" aria-describedby="tool-hint">' +
+        (o.help ? '<p class="muted small">' + esc(o.help) + '</p>' : ''),
+      onKey: function (e) { if (e.key === 'Enter' && e.target && e.target.id === 'fx') { toolOk(); return true; } return false; },
+      onOk: function () { return o.onOk($('#fx').value.trim(), $('#fx')); }
+    });
+  }
+  /* Choosing a photo, shared by the diary and by updates. T.pick holds the choice while the tool is open. */
+  function photoBox() {
+    var p = T.pick, h = '<div id="ph-box" class="ph-box">';
+    if (p.data) {
+      h += '<img class="ph-prev" src="' + esc(p.data) + '" alt="The photo you chose">' +
+        '<div><label for="ph-alt">What the photo shows</label><input id="ph-alt" type="text" maxlength="120" autocomplete="off" value="' + esc(p.alt || '') + '"><p class="muted small">Optional. It is read out to people who cannot see the photo.</p></div>' +
+        '<button class="btn ghost slim" data-act="ph-remove">Remove the photo</button>';
+    } else {
+      h += '<label class="btn ghost filebtn">' + ic('camera', 22) + '<span>Add a photo</span><input type="file" accept="image/*" data-file="photo"></label>' +
+        '<p class="muted small">Optional. The photo is made smaller, and anything stored inside it, such as where it was taken, is removed.</p>';
+    }
+    return h + '</div>';
+  }
+  function paintPhotoBox(sel) {
+    var b = $('#ph-box'), f;
+    if (!b || !T.pick) { return; }
+    b.outerHTML = photoBox();
+    f = $(sel); if (f) { f.focus(); }
+  }
+  function pickPhoto(input) {
+    var f = input.files && input.files[0];
+    if (!f || !T.pick) { return; }
+    T.pick.busy = true; toolHint('Getting the photo ready...');
+    shrink(f).then(function (p) {
+      if (!T.pick) { return; }
+      T.pick.data = p.data; T.pick.w = p.w; T.pick.h = p.h; T.pick.busy = false; T.pick.changed = true;
+      toolHint('Photo added.');
+      paintPhotoBox('#ph-alt');
+    }, function () {
+      if (!T.pick) { return; }
+      T.pick.busy = false;
+      toolHint('That photo could not be used. Try a different one.');
+      input.value = '';
+    });
+  }
+  function openUpdate() {
+    T.pick = { data: '', w: 0, h: 0, alt: '', busy: false, changed: false };
+    openTool({
+      title: 'Post an update', okLabel: 'Post update',
+      body: '<label for="tx">What do you want to tell your supporters?</label><textarea id="tx" class="short" data-first maxlength="600" aria-describedby="tool-hint"></textarea>' + photoBox(),
+      onOk: function () {
+        var tx = $('#tx'), text = tx.value.trim(), al = $('#ph-alt'), p = T.pick, now = Date.now();
+        if (!text) { return badField(tx, 'Write a few words first.'); }
+        if (p.busy) { toolHint('The photo is still being made ready.'); return false; }
+        var u = { id: 'u' + now, date: realToday(), time: timeNow(), text: text.slice(0, 600), photo: null, alt: '' };
+        if (p.data) { u.photo = 'p' + now; u.alt = al ? al.value.trim().slice(0, 120) : ''; keepPhoto(u.photo, p); }
+        state.updates.push(u);
+        save();
+        flash('supporters', navigator.onLine === false ? 'Update saved. It will go on the supporter page when you are next online.' : 'Update posted. It will be on the supporter page in a few seconds.');
+      },
+      onClose: function () { T.pick = null; }
+    });
+  }
+  function openPhoto() {
+    var d = state.ui.draft;
+    function show(p) {
+      T.pick = { data: p ? p.data : '', w: p ? p.w : 0, h: p ? p.h : 0, alt: d.alt || '', busy: false, changed: false };
+      openTool({
+        title: 'Photo for this entry',
+        body: photoBox(),
+        onOk: function () {
+          var pk = T.pick, al = $('#ph-alt');
+          if (pk.busy) { toolHint('The photo is still being made ready.'); return false; }
+          if (pk.data) {
+            if (pk.changed || !d.photo) { if (d.photo) { photoDel(d.photo); } d.photo = 'p' + Date.now(); photoPut(d.photo, { data: pk.data, w: pk.w, h: pk.h }).catch(nothing); }
+            d.alt = al ? al.value.trim().slice(0, 120) : '';
+          } else { if (d.photo) { photoDel(d.photo); } d.photo = null; d.alt = ''; }
+          save();
+        },
+        onClose: function () { T.pick = null; }
+      });
+    }
+    if (d.photo) { photoGet(d.photo).then(show); } else { show(null); }
+  }
+  function wipeLocal() {
+    state.diary.concat(state.updates).forEach(function (e) { if (e.photo) { photoDel(e.photo); } });
+    if (state.ui.draft.photo) { photoDel(state.ui.draft.photo); }
+    state = fresh();
+    lastParts = explode(state);
+    T.drafts = {}; T.testDrafts = {}; T.confirm = null;
+    meta = { base: null, dirty: false, at: 0, up: [], gone: [] };
+    putMeta();
+    save();
+    try { localStorage.removeItem(KEY + '.damaged'); } catch (e) { /* nothing more to do */ }
   }
 
   /* ================= Router and render ================= */
@@ -2241,6 +3370,7 @@
     if (parts[0] === 'test' && testDef(parts[1])) { return { name: 'test', id: parts[1] }; }
     if (parts[0] === 'settings') { return { name: 'settings' }; }
     if (parts[0] === 'plan') { return { name: 'plan' }; }
+    if (parts[0] === 'supporters') { return { name: 'supporters' }; }
     return { name: 'today' };
   }
   function render(animate) {
@@ -2262,10 +3392,13 @@
     else if (route.name === 'plan') { h = viewPlan(); title = 'Change the plan · 26.2 Rounds'; }
     else if (route.name === 'test') { h = viewTest(route.id); title = testDef(route.id).name + ' · 26.2 Rounds'; }
     else if (route.name === 'settings') { h = viewSettings(); title = 'Settings · 26.2 Rounds'; }
+    else if (route.name === 'supporters') { h = viewSupporters(); title = 'Supporters · 26.2 Rounds'; }
+    else if (route.name === 'wait') { h = ''; }
     else { h = viewToday(); }
-    m.innerHTML = '<div class="' + (animate ? 'screen ' : '') + (route.name === 'today' ? 'home' : 'page') + '">' + h + '</div>';
+    m.innerHTML = '<div class="' + (animate ? 'screen ' : '') + (route.name === 'today' ? 'home' : route.name === 'supporters' ? 'sup-page' : 'page') + '">' + h + '</div>';
     document.title = title;
-    if (route.name === 'today') { afterToday(); } else { stagger(m); countUp(m); fillRings(m); }
+    if (route.name === 'today') { afterToday(); if (isOwner()) { loadPublic(); } }
+    else { stagger(m); countUp(m); fillRings(m); if (route.name === 'supporters') { watchLasers(); watchPhotos(); loadPublic(); } }
   }
   function refresh() {
     var key = keyOf(document.activeElement), y = window.scrollY;
@@ -2280,6 +3413,14 @@
     if (route.name === 'today' && wanted && wanted !== '#/' && wanted !== '#') {
       history.replaceState(null, '', location.pathname + location.search + '#/');
     }
+    /* Once the supporter page exists, a device that has never been used for training is a supporter's */
+    if (route.name === 'today' && !mine() && (cfgState === 'ok' || cfgState === 'wait')) {
+      if (cfgState === 'wait') { route = { name: 'wait' }; }
+      else { history.replaceState(null, '', location.pathname + location.search + '#/supporters'); route = { name: 'supporters' }; }
+    }
+    var guest = (route.name === 'supporters' || route.name === 'wait') && !mine(), brand = $('.brand');
+    document.body.classList.toggle('guest', guest);
+    if (brand) { brand.setAttribute('href', guest ? '#/supporters' : '#/'); brand.setAttribute('aria-label', guest ? '26.2 Rounds, supporter page' : '26.2 Rounds, back to today'); }
     seen.clear(); counted.clear();
     /* An untouched session is rebuilt each visit, so a change in Settings shows straight away */
     T.drafts = {};
@@ -2475,6 +3616,179 @@
       focusKey('act=kg|ex=' + x.id + '|i=0');
     },
 
+    /* supporters and sync */
+    'si-open': function () {
+      openField({ title: 'Sign in', label: 'Your email address', type: 'email', mode: 'email', auto: 'email', okLabel: 'Email me a sign-in link', help: 'A link is emailed to you. There is no password to remember.', onOk: function (v, el) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { return badField(el, 'That does not look like an email address.'); }
+        SY.busyLink = 'Sending the link...';
+        sendLink(v).then(function () { flash('settings:sync', 'Link sent. Check your email.'); }, function (e) { flash('settings:sync', signErr(e), 'warn'); })
+          .then(function () { SY.busyLink = ''; if (!tool) { refresh(); settle(); } });
+      } });
+    },
+    'si-paste': function () {
+      var sent = lsGet(SIGNKEY);
+      openTool({
+        title: 'Paste the link',
+        okLabel: 'Sign in',
+        body: '<label for="tx">Paste the sign-in link from the email</label><textarea id="tx" class="short" data-first autocapitalize="none" spellcheck="false" maxlength="3000" aria-describedby="tool-hint"></textarea>',
+        onOk: function () {
+          var tx = $('#tx'), code = codeFrom(tx.value);
+          if (!code) { return badField(tx, 'That does not look like the sign-in link. Copy the whole link from the email.'); }
+          if (!sent || typeof sent.email !== 'string') { linkCode = code; return; }
+          tryLink(sent.email, code);
+        }
+      });
+    },
+    'si-finish': function () {
+      openField({ title: 'Finish signing in', label: 'The email address the link was sent to', type: 'email', mode: 'email', auto: 'email', okLabel: 'Sign in', onOk: function (v, el) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { return badField(el, 'That does not look like an email address.'); }
+        tryLink(v, linkCode);
+      } });
+    },
+    'si-again': function () { lsSet(SIGNKEY, null); linkCode = ''; T.msg = null; refresh(); focusKey('act=si-open'); },
+    'si-out': function () {
+      signOut();
+      flash('settings:sync', 'Signed out on this device. Your log is still here.');
+      refresh(); focusKey('act=si-open');
+    },
+    'own-check': function () {
+      SY.busyLink = 'Checking with Firebase...';
+      refresh();
+      checkOwner().then(function (ok) {
+        SY.busyLink = '';
+        if (ok) { afterSignIn(true); }
+        else { flash('settings:sync', 'Firebase still does not have your user ID. Check it is in the rules and that you pressed Publish, then try again.', 'warn'); if (!tool) { refresh(); settle(); } }
+      }, function (e) { SY.busyLink = ''; flash('settings:sync', errText(e), 'warn'); if (!tool) { refresh(); settle(); } });
+    },
+    'uid-copy': function () {
+      copyText(auth ? auth.uid : '').then(function (ok) { report('settings:sync', ok ? 'User ID copied.' : 'Could not copy it. Press and hold the user ID to copy it.', ok ? '' : 'warn'); });
+    },
+    'sync-now': function () {
+      if (navigator.onLine === false) { setSync('offline'); say(syncLine()); return; }
+      syncNow().then(function () { say(syncLine()); });
+    },
+    'jg-url': function () {
+      openField({ title: 'JustGiving page', label: 'Paste the address of your JustGiving page', type: 'url', mode: 'url', value: state.settings.jgUrl, max: 260, help: 'It starts with https://www.justgiving.com/. Leave it empty to hide the Donate button.', onOk: function (v, el) {
+        var u = v.split(/[?#]/)[0].replace(/^http:\/\//i, 'https://').replace(/^(www\.)?justgiving\.com/i, 'https://www.justgiving.com').replace(/\/+$/, '');
+        if (v && !jgClean(u)) { return badField(el, 'That is not a JustGiving address. It should start with https://www.justgiving.com/'); }
+        state.settings.jgUrl = v ? jgClean(u) : '';
+        save();
+        flash('settings:sync', v ? 'JustGiving page saved. The Donate button opens it.' : 'JustGiving page removed. The Donate button is hidden.');
+      } });
+    },
+    'jg-total': function () {
+      var rs = state.settings.raised;
+      openKeypad({ title: 'Raised so far, in pounds', cue: '£', unit: '', value: rs ? Math.round(rs.amt) : null, max: 99999, onOk: function (v) {
+        state.settings.raised = { amt: v, date: realToday() };
+        save();
+        flash('settings:sync', 'Total saved. The supporter page will show: Raised so far: ' + money(v) + ' (updated ' + dayMonth(realToday()) + ').');
+      } });
+    },
+    'sup-intro': function () {
+      openText({ title: 'Top of the supporter page', label: 'A few words about what you are doing and why. Leave it empty to use the standard words.', value: state.settings.intro, max: 400, onOk: function (v) {
+        state.settings.intro = v.slice(0, 400);
+        save();
+        flash('settings:sync', v ? 'Your words are saved.' : 'Back to the standard words.');
+      } });
+    },
+    'sup-copy': function () {
+      var r = here();
+      copyText(supLink()).then(function (ok) { report(r, ok ? 'Link copied. Paste it wherever you want to share it.' : 'Could not copy it. The link is ' + supLink(), ok ? '' : 'warn'); });
+    },
+    'up-new': function () { if (isOwner()) { openUpdate(); } },
+    'up-copy': function (el) {
+      var u = state.updates.filter(function (x) { return x.id === el.dataset.id; })[0];
+      if (!u) { return; }
+      copyText(u.text).then(function (ok) { report('supporters', ok ? 'Copied. Paste it into an update on your JustGiving page.' : 'Could not copy it. Press and hold the text to copy it.', ok ? '' : 'warn'); });
+    },
+    'up-ask': function (el) { T.confirm = 'up:' + el.dataset.id; paintRegion('supporters'); focusKey('act=up-keep|id=' + el.dataset.id); },
+    'up-keep': function (el) { var id = el.dataset.id; T.confirm = null; paintRegion('supporters'); focusKey('act=up-ask|id=' + id); },
+    'up-del': function (el) {
+      var u = state.updates.filter(function (x) { return x.id === el.dataset.id; })[0];
+      if (u) { dropPhoto(u.photo); }
+      state.updates = state.updates.filter(function (x) { return x.id !== el.dataset.id; });
+      T.confirm = null; flash('supporters', 'Update deleted. It is coming off the supporter page.');
+      save(); paintRegion('supporters');
+      focusKey('act=up-new');
+    },
+    'hid-toggle': function () { S.hidOpen = !S.hidOpen; paintRegion('supporters'); focusKey('act=hid-toggle'); },
+    'cm-hide': function (el) {
+      var id = el.dataset.id, c = S.cms.filter(function (x) { return x.id === id; })[0];
+      if (!c || T.modBusy) { return; }
+      T.modBusy = true;
+      getToken().then(function (tok) { return fsCommit([wSet('private/state/hidden/' + id, { name: c.name, message: c.message, at: c.at || Date.now() }), wDel('comments/' + id)], tok); }).then(function () {
+        S.cms = S.cms.filter(function (x) { return x.id !== id; }); S.hidden.unshift(c);
+        report('supporters', 'Comment hidden. Nobody else can see it now.');
+      }, function (e) { report('supporters', 'Could not hide it. ' + errText(e), 'warn'); }).then(function () { T.modBusy = false; });
+    },
+    'cm-show': function (el) {
+      var id = el.dataset.id, c = S.hidden.filter(function (x) { return x.id === id; })[0];
+      if (!c || T.modBusy) { return; }
+      T.modBusy = true;
+      getToken().then(function (tok) { return fsCommit([wSet('comments/' + id, { name: c.name, message: c.message, at: { ts: c.at || Date.now() } }), wDel('private/state/hidden/' + id)], tok); }).then(function () {
+        S.hidden = S.hidden.filter(function (x) { return x.id !== id; });
+        S.cms.push(c); S.cms.sort(function (a, b) { return b.at - a.at; });
+        report('supporters', 'Comment is back on the supporter page.');
+      }, function (e) { report('supporters', 'Could not show it. ' + errText(e), 'warn'); }).then(function () { T.modBusy = false; });
+    },
+    'cm-ask': function (el) { T.confirm = 'cm:' + el.dataset.id; paintRegion('supporters'); focusKey('act=cm-keep|id=' + el.dataset.id + (el.dataset.h ? '|h=1' : '')); },
+    'cm-keep': function (el) { var id = el.dataset.id, hk = el.dataset.h ? '|h=1' : ''; T.confirm = null; paintRegion('supporters'); focusKey('act=cm-ask|id=' + id + hk); },
+    'cm-del': function (el) {
+      var id = el.dataset.id, hid = !!el.dataset.h;
+      if (T.modBusy) { return; }
+      T.modBusy = true;
+      getToken().then(function (tok) { return fsCommit([wDel((hid ? 'private/state/hidden/' : 'comments/') + id)], tok); }).then(function () {
+        S.cms = S.cms.filter(function (x) { return x.id !== id; }); S.hidden = S.hidden.filter(function (x) { return x.id !== id; });
+        T.confirm = null;
+        report('supporters', 'Comment deleted.');
+      }, function (e) { T.confirm = null; report('supporters', 'Could not delete it. ' + errText(e), 'warn'); }).then(function () { T.modBusy = false; });
+    },
+    'cheer': function (el) {
+      var id = el.dataset.id;
+      if (!isUpId(id) || sup.cheered[id] || T.cheering || cfgState !== 'ok') { return; }
+      T.cheering = id;
+      sup.cheered[id] = 1; S.cheers[id] = (S.cheers[id] || 0) + 1;
+      paintCheer(id);
+      fsCommit([{ update: { name: fsRoot() + '/cheers/' + id, fields: {} }, updateMask: { fieldPaths: [] }, updateTransforms: [{ fieldPath: 'n', increment: { integerValue: '1' } }] }]).then(function () {
+        putSup(); say('Cheer sent.');
+      }, function () {
+        delete sup.cheered[id]; S.cheers[id] = Math.max(0, (S.cheers[id] || 1) - 1);
+        paintCheer(id, 'That cheer did not go through. Try again.');
+      }).then(function () { T.cheering = ''; });
+    },
+    'sup-retry': function () { S.st = 'idle'; paintSup(); loadPublic(true); var h = $('#main h2'); if (h) { h.focus({ preventScroll: true }); } },
+    'sup-more-up': function () { S.nUp = Math.min(45, S.nUp + 10); loadPublic(true); say('Loading earlier updates.'); },
+    'sup-more-cm': function () { S.nCm = Math.min(45, S.nCm + 15); loadPublic(true); say('Loading more comments.'); },
+    'ph-remove': function () { if (T.pick) { T.pick.data = ''; T.pick.alt = ''; T.pick.changed = true; toolHint('Photo removed.'); paintPhotoBox('.filebtn input'); } },
+    'clear-dev': function () {
+      signOut(); wipeLocal();
+      flash('settings:data', 'This device is cleared and signed out. Your synced copy has not been touched.');
+      refresh(); focusKey('act=clear-ask');
+    },
+    'clear-all': function () {
+      var old = state;
+      old.diary.concat(old.updates).forEach(function (e) { dropPhoto(e.photo); });
+      if (old.ui.draft.photo) { photoDel(old.ui.draft.photo); }
+      state = fresh();
+      /* Keep the record of what is on the supporter page, so the next sync knows what to take down */
+      state.pub = old.pub; state.stamps = old.stamps;
+      T.drafts = {}; T.testDrafts = {}; T.confirm = null;
+      save();
+      flash('settings:data', 'Everything is cleared, here and in your synced copy. The supporter page will empty in a few seconds.');
+      refresh(); focusKey('act=clear-ask');
+      syncSoon(300);
+    },
+    'feel-photo': function () { openPhoto(); },
+    'feel-share': function () { state.ui.draft.shared = !state.ui.draft.shared; save(); paintRegion('feel'); },
+    'entry-share': function (el) {
+      var e = state.diary.filter(function (x) { return x.id === el.dataset.id; })[0];
+      if (!e || !isOwner()) { return; }
+      e.shared = !e.shared;
+      flash('feel', e.shared ? (navigator.onLine === false ? 'Shared. It will go on the supporter page when you are next online.' : 'Shared. It will be on the supporter page in a few seconds.') : 'Private again. It is coming off the supporter page.');
+      save(); paintRegion('feel'); paintSlices();
+      focusKey('act=entry-share|id=' + e.id);
+    },
+
     /* how I feel */
     'feel': function (el) { state.ui.draft.feeling = +el.dataset.v; T.msg = null; save(); paintRegion('feel'); },
     'energy': function (el) { state.ui.draft.energy = +el.dataset.v; save(); paintRegion('feel'); },
@@ -2482,16 +3796,20 @@
     'feel-save': function (el) {
       var d = state.ui.draft;
       if (!d.feeling) { shudder(el); flash('feel', 'Pick a face first.', 'warn'); paintRegion('feel'); return; }
-      state.diary.push({ id: 'd' + Date.now(), date: today(), time: timeNow(), feeling: d.feeling, energy: d.energy, text: d.text, shared: false });
-      state.ui.draft = { feeling: null, energy: null, text: '' };
-      flash('feel', 'Entry saved. Private.');
+      var share = isOwner() && d.shared === true;
+      state.diary.push({ id: 'd' + Date.now(), date: today(), time: timeNow(), feeling: d.feeling, energy: d.energy, text: d.text, shared: share, photo: d.photo || null, alt: d.photo ? d.alt || '' : '' });
+      if (d.photo && meta.up.indexOf(d.photo) < 0) { meta.up.push(d.photo); putMeta(); }
+      state.ui.draft = { feeling: null, energy: null, text: '', shared: false, photo: null, alt: '' };
+      flash('feel', share ? (navigator.onLine === false ? 'Entry saved. It will be shared with supporters when you are next online.' : 'Entry saved and shared with supporters.') : 'Entry saved. Private.');
       save(); paintRegion('feel'); paintSlices();
     },
     'entry-ask': function (el) { T.confirm = 'entry:' + el.dataset.id; paintRegion('feel'); focusKey('act=entry-keep|id=' + el.dataset.id); },
     'entry-keep': function (el) { var id = el.dataset.id; T.confirm = null; paintRegion('feel'); focusKey('act=entry-ask|id=' + id); },
     'entry-del': function (el) {
+      var gone = state.diary.filter(function (e) { return e.id === el.dataset.id; })[0];
+      if (gone) { dropPhoto(gone.photo); }
       state.diary = state.diary.filter(function (e) { return e.id !== el.dataset.id; });
-      T.confirm = null; flash('feel', 'Entry deleted.');
+      T.confirm = null; flash('feel', gone && gone.shared ? 'Entry deleted. It is coming off the supporter page.' : 'Entry deleted.');
       save(); paintRegion('feel'); paintSlices();
       focusKey('act=feel-save');
     },
@@ -2650,8 +3968,8 @@
     'clear-ask': function () { T.confirm = 'clear'; refresh(); focusKey('act=clear-no'); },
     'clear-no': function () { T.confirm = null; refresh(); focusKey('act=clear-ask'); },
     'clear-yes': function () {
-      state = fresh(); T.drafts = {}; T.testDrafts = {}; T.confirm = null; save();
-      try { localStorage.removeItem(KEY + '.damaged'); } catch (e) { /* nothing more to do */ }
+      if (auth) { signOut(); }
+      wipeLocal();
       flash('settings:data', 'All data cleared.');
       refresh();
       focusKey('act=clear-ask');
@@ -2669,7 +3987,23 @@
   document.addEventListener('change', function (e) {
     var el = e.target;
     if (el && el.dataset && el.dataset.act === 'warm') { A.warm(el); }
+    if (el && el.dataset && el.dataset.file === 'photo') { pickPhoto(el); }
   });
+  document.addEventListener('submit', function (e) {
+    var f = e.target;
+    if (f && f.dataset && f.dataset.form === 'comment') { e.preventDefault(); sendComment(f); }
+  });
+  document.addEventListener('input', function (e) {
+    var el = e.target;
+    if (!el || !T.cm) { return; }
+    if (el.id === 'cm-name') { T.cm.name = el.value; setText($('#cm-name-n'), el.value.length + ' of 40'); }
+    else if (el.id === 'cm-msg') { T.cm.message = el.value; setText($('#cm-msg-n'), el.value.length + ' of 500'); }
+  });
+  window.addEventListener('online', function () {
+    if (isOwner()) { setSync('idle'); syncSoon(800); }
+    if (route.name === 'supporters') { loadPublic(true); }
+  });
+  window.addEventListener('offline', function () { if (isOwner()) { setSync('offline'); } });
   document.addEventListener('keydown', function (e) {
     if (!tool) {
       /* Left and right move the diary from anywhere on Today, unless something is being typed or picked */
@@ -2730,6 +4064,10 @@
   var openedOn = realToday();
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && realToday() !== openedOn) { openedOn = realToday(); if (!tool) { refresh(); } }
+    if (!document.hidden) {
+      if (isOwner() && Date.now() - meta.at > 60000) { syncSoon(1500); }
+      if (route.name === 'supporters' || (route.name === 'today' && isOwner())) { loadPublic(); }
+    }
   });
 
   /* ================= Start ================= */
@@ -2745,7 +4083,27 @@
   });
   $('#gear').innerHTML = ic('sliders', 26);
   $('#ver').textContent = 'Version ' + VERSION;
+  /* The web fonts load without holding the page up */
+  var fontLink = $('#fonts');
+  if (fontLink) { if (fontLink.sheet) { fontLink.media = 'all'; } else { fontLink.addEventListener('load', function () { fontLink.media = 'all'; }); } }
   navigate();
+  /* config.js is Mark's own file. If it is not there, nothing below ever runs and the app stays on this device. */
+  loadConfig(function () {
+    if (cfgState === 'ok') {
+      var q = location.search, code = /[?&]mode=signIn(&|$)/.test(q) ? codeFrom(q) : '';
+      if (code) {
+        /* Arrived from the sign-in email. Take the code out of the address bar straight away. */
+        history.replaceState(null, '', location.pathname + '#/settings');
+        var sent = lsGet(SIGNKEY);
+        if (!auth && sent && typeof sent.email === 'string') { tryLink(sent.email, code); }
+        else if (!auth) { linkCode = code; }
+      }
+    }
+    if (tool) { return; }
+    firstLoad = true;
+    navigate();
+    if (isOwner()) { syncSoon(600); }
+  });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(function () { /* offline support is a bonus */ });
   }

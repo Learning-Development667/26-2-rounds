@@ -9,12 +9,13 @@
 <title>26.2 Rounds</title>
 <meta name="description" content="26.2 Rounds: Mark Brown's training diary for the Manchester Marathon, in aid of Pancreatic Cancer UK.">
 <meta name="theme-color" content="#2E1A47">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.justgiving.com https://fonts.googleapis.com https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="images/ribbon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" crossorigin media="print" onload="this.media='all'">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" crossorigin media="print" id="fonts">
 <style>
 /* ---------- Tokens ---------- */
 :root {
@@ -191,7 +192,7 @@ main { flex: 1; padding: 14px 16px 28px; }
 .cell .bar { position: absolute; left: 22%; right: 22%; bottom: 4px; height: 5px; border-radius: 3px; background: var(--purple); }
 .cell.is-today { box-shadow: inset 0 0 0 2px var(--pcuk); }
 .cell.is-focus { background: var(--fill); }
-.cell.out { opacity: .5; }
+.cell.out { opacity: .7; }
 
 /* ---------- Four regions (stack of cards) ---------- */
 .stack { margin-top: 18px; }
@@ -371,7 +372,7 @@ body.tooling #app { filter: blur(9px); }
 .tm-sub { text-align: center; color: var(--muted); font-weight: 500; min-height: 1.5em; }
 .tm-go { min-height: 96px; font-size: 1.5rem; font-family: var(--head); }
 .tm-go.running { background: var(--deep); }
-.tool textarea, .tool-in textarea, .tool-in input[type="date"], .tool-in input[type="tel"] { width: 100%; border: 2px solid var(--purple); border-radius: 16px; padding: 14px; background: var(--surface); font-size: 1.125rem; min-height: 60px; }
+.tool textarea, .tool-in textarea, .tool-in input[type="date"], .tool-in input[type="tel"], .tool-in input[type="email"], .tool-in input[type="url"], .tool-in input[type="text"] { width: 100%; border: 2px solid var(--purple); border-radius: 16px; padding: 14px; background: var(--surface); font-size: 1.125rem; min-height: 60px; }
 .tool-in textarea { min-height: 220px; resize: vertical; line-height: 1.5; }
 .tool-in label { font-weight: 600; color: var(--deep); }
 
@@ -449,6 +450,78 @@ body.tooling #app { filter: blur(9px); }
   .btn.ghost:hover, a.btn.ghost:hover { color: var(--purple); }
   .btn.quiet:hover { color: var(--deep); }
   .btn.alert:hover { color: var(--red); }
+}
+
+/* ---------- Stage 3: supporter page, comments, cheers, photos, sign-in ---------- */
+.cform { display: grid; gap: 14px; }
+.cform label, .ph-box label { font-weight: 600; color: var(--deep); }
+.cform .field-l small { font-variant-numeric: tabular-nums; }
+.cform input[type="text"], .cform textarea, .ph-box input[type="text"] { width: 100%; border: 2px solid var(--purple); border-radius: 16px; padding: 12px 14px; background: var(--surface); font-size: 1.0625rem; min-height: 54px; }
+.cform textarea { min-height: 128px; resize: vertical; line-height: 1.5; display: block; }
+.cform [aria-invalid="true"] { border-color: var(--red); background: #FFF8F8; }
+.ferr { color: var(--red); font-weight: 600; font-size: .9375rem; margin-top: 4px; }
+.ferr:empty, .cstat:empty, .cheer-e:empty { display: none; }
+.cstat { border-radius: 14px; padding: 12px 14px; background: var(--fill); color: var(--deep); font-weight: 500; }
+.cstat.ok { background: var(--done-fill); color: #14502E; }
+.cstat.warn { background: var(--amber-fill); color: #5E3D00; }
+.hp { position: absolute; left: -9999px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+#cm-go[aria-disabled="true"] { opacity: .75; }
+.sup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.sup-a, .sup-b { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; align-self: start; min-width: 0; }
+.sup-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.sup-hero h2 { font-family: var(--head); font-size: 1.75rem; line-height: 1.15; color: var(--deep); overflow-wrap: anywhere; }
+.sup-intro { font-size: 1.0625rem; }
+.raised { font-size: 1.0625rem; text-align: center; }
+.raised strong { font-family: var(--head); font-size: 1.5rem; color: var(--pcuk); font-variant-numeric: tabular-nums; }
+.wk { display: grid; gap: 6px; }
+.wk li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-radius: 14px; background: var(--soft); border: 1px solid var(--line); min-height: 48px; }
+.wk li.now { border: 2px solid var(--purple); padding: 9px 13px; }
+.wk-d { font-weight: 600; color: var(--deep); min-width: 4.2em; }
+.wk-t { flex: 1 1 8rem; min-width: 0; }
+.bars { display: grid; gap: 12px; }
+.bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; }
+.b-l { font-weight: 600; color: var(--deep); min-width: 0; }
+.b-l small, .b-v small { display: block; font-weight: 400; color: var(--muted); font-size: .9375rem; }
+.b-v { text-align: right; font-variant-numeric: tabular-nums; }
+.b-t { grid-column: 1 / -1; grid-row: 2; height: 14px; border-radius: 7px; background: var(--surface); overflow: hidden; border: 2px solid var(--edge); }
+.b-f { display: block; height: 100%; background: var(--pcuk); }
+.bars.arms li { grid-template-columns: minmax(0, 1fr); padding: 10px 14px; border-radius: 14px; background: var(--soft); border: 1px solid var(--line); }
+.bars.arms .b-v { text-align: left; }
+.ph { border-radius: 14px; overflow: hidden; background: var(--fill); display: grid; place-items: center; min-height: 64px; max-width: 100%; color: var(--muted); font-size: .9375rem; padding: 0; }
+.ph img { display: block; width: 100%; height: auto; }
+.ph.thumb { max-width: 220px; }
+.cheer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.cheer { min-height: 48px; padding: 8px 18px; border-radius: 24px; display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--purple); background: var(--surface); box-shadow: inset 0 0 0 2px var(--purple); transition: background var(--t), color var(--t), transform 120ms; }
+.cheer:active { transform: scale(.96); }
+.cheer[aria-pressed="true"] { background: var(--purple); color: #FFFFFF; box-shadow: none; }
+.cheer[aria-pressed="true"] svg { fill: currentColor; }
+.cheer-n { font-variant-numeric: tabular-nums; }
+.cheer-e { color: var(--red); font-weight: 600; }
+.sup-own { text-align: center; }
+.uid { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1rem; background: var(--fill); color: var(--deep); padding: 12px 14px; border-radius: 12px; overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+.filebtn { position: relative; cursor: pointer; }
+.filebtn input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 0; }
+.filebtn:focus-within { outline: 3px solid var(--purple); outline-offset: 3px; }
+.ph-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.ph-prev { max-width: 100%; max-height: 240px; border-radius: 14px; justify-self: start; }
+.entry-acts { display: flex; flex-wrap: wrap; gap: 0 18px; }
+.tag.shared { color: var(--done); }
+body.guest #gear { display: none; }
+@media (hover: hover) {
+  .cheer:hover { background: var(--fill); }
+  .cheer[aria-pressed="true"]:hover { background: var(--purple); }
+  .filebtn:hover { background: var(--fill); }
+}
+@media (min-width: 43.75em) {
+  .sup-hero h2 { font-size: 2.125rem; }
+  .sup, .sup-a, .sup-b { gap: 20px; }
+}
+@media (min-width: 68.75em) {
+  .sup { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 28px; align-items: start; }
+  .sup-own { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cheer:active { transform: none; }
 }
 
 /* ---------- Small phones ---------- */
@@ -574,7 +647,7 @@ body.tooling #app { filter: blur(9px); }
 <div id="tool" hidden></div>
 <div id="live" class="vh" aria-live="polite" role="status"></div>
 <noscript><p style="padding:24px">26.2 Rounds needs JavaScript switched on to work.</p></noscript>
-<script src="content/plan.js?v=0.3.2"></script>
-<script src="js/scripts.js?v=0.3.2"></script>
+<script src="content/plan.js?v=0.4.0"></script>
+<script src="js/scripts.js?v=0.4.0"></script>
 </body>
 </html>

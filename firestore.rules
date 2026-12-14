@@ -1,0 +1,104 @@
+rules_version = '2';
+
+// 26.2 Rounds: Firestore security rules.
+//
+// How to use this file: copy all of it into the Firebase console
+// (Firestore Database, then the Rules tab). Find the one line marked
+// "YOUR USER ID GOES HERE" and swap the words between the quote marks
+// for your own user ID. Then press Publish.
+//
+// Your user ID is shown in the app under Settings, once you have signed in.
+// It is not a password. Keep the copy in this repository as it is, with the
+// placeholder in it. While the placeholder is there, nobody at all can read
+// or write the private data.
+//
+// What the rules do:
+//   private/...        Mark only. Sessions, tests, diary, plan changes, safety log, photos.
+//   public_progress    Anyone can read. Only Mark can write.
+//   public_updates     Anyone can read. Only Mark can write.
+//   comments           Anyone can read and add one. Only Mark can change or delete.
+//   cheers             Anyone can read and add one cheer at a time. Only Mark can delete.
+//   anything else      Closed to everyone.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner() {
+      return request.auth != null
+        // YOUR USER ID GOES HERE, between the quote marks on the next line.
+        && request.auth.uid == 'PASTE_YOUR_USER_ID_HERE';
+    }
+
+    // A list request has to ask for 50 or fewer at a time.
+    function smallList() {
+      return request.query.limit != null && request.query.limit <= 50;
+    }
+
+    // ---- Private. Mark only. ----
+    match /private/{document=**} {
+      allow read, write: if isOwner();
+    }
+
+    // ---- Public progress: countdown, sessions done, long pushes, arm sizes ----
+    match /public_progress/{doc} {
+      allow get: if true;
+      allow list: if isOwner();
+      allow write: if isOwner();
+    }
+
+    // ---- Updates and the diary entries Mark has chosen to share ----
+    match /public_updates/{id} {
+      allow get: if true;
+      allow list: if smallList() || isOwner();
+      allow write: if isOwner();
+
+      match /photo/{photo} {
+        allow get: if true;
+        allow list: if isOwner();
+        allow write: if isOwner();
+      }
+    }
+
+    // ---- Comments from supporters ----
+    // The public can add a comment and nothing else: a name of 1 to 40
+    // characters, a message of 1 to 500, and the time, which the server sets.
+    match /comments/{id} {
+      allow get: if true;
+      allow list: if smallList() || isOwner();
+      allow create: if isOwner() || (
+        request.resource.data.keys().hasOnly(['name', 'message', 'at'])
+        && request.resource.data.keys().hasAll(['name', 'message', 'at'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 1
+        && request.resource.data.name.size() <= 40
+        && request.resource.data.message is string
+        && request.resource.data.message.size() >= 1
+        && request.resource.data.message.size() <= 500
+        && request.resource.data.at is timestamp
+        && request.resource.data.at == request.time
+      );
+      allow update, delete: if isOwner();
+    }
+
+    // ---- Cheers: one counter for each update ----
+    // The public can start a counter at 1 for an update that exists,
+    // or add exactly 1 to it. Nothing else.
+    match /cheers/{id} {
+      allow get: if true;
+      allow list: if smallList() || isOwner();
+      allow create: if isOwner() || (
+        exists(/databases/$(database)/documents/public_updates/$(id))
+        && request.resource.data.keys().hasOnly(['n'])
+        && request.resource.data.n == 1
+      );
+      allow update: if isOwner() || (
+        request.resource.data.keys().hasOnly(['n'])
+        && request.resource.data.n is int
+        && resource.data.n is int
+        && request.resource.data.n == resource.data.n + 1
+        && request.resource.data.n <= 1000000
+      );
+      allow delete: if isOwner();
+    }
+  }
+}
