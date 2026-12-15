@@ -56,9 +56,9 @@ var PLAN = {
      "pin" weeks stay on their calendar dates when a week is repeated. */
   weeks: [
     { n: 0, phase: 'test', long: null, pin: true,
-      days: { 0: { kind: 'rest' }, 1: { kind: 'rest' },
+      days: { 0: { kind: 'rest' }, 1: { kind: 'rest' }, 2: { kind: 'rest' },
               3: { kind: 'rest' }, 4: { kind: 'test', test: 'start' }, 6: { kind: 'rest' } },
-      note: 'Test week. Training starts on Monday 21 December.' },
+      note: 'Test week. Day one is the Start Line test on Friday 18 December. Training starts on Monday 21 December.' },
     { n: 1, phase: 'foundation', long: null, days: { 6: { kind: 'band' } } },
     { n: 2, phase: 'foundation', long: null, days: { 6: { kind: 'band' } } },
     { n: 3, phase: 'foundation', long: 20 },
