@@ -18,7 +18,7 @@ const SUITES = [
   ['stage4/decisions'], ['stage4/stage4'], ['stage4/testday', [], '', /^2026-12-18: Start Line test/m], ['stage4/supporter-fallback'],
   ['sync/j2a'], ['sync/j2b'], ['sync/j2c'], ['sync/j2d'],
   ['rules/size-test'], ['rules/rules-test'],
-  ['correctness/unit', [], '', /^0 differ of \d+/m], ['correctness/e1'], ['correctness/e2', [], 'slow'], ['correctness/e3'], ['correctness/e4'], ['correctness/e5'], ['correctness/j2a-cor2'],
+  ['correctness/unit', [], '', /^0 differ of \d+/m], ['correctness/e1'], ['correctness/e2', [], 'slow'], ['correctness/e3'], ['correctness/e4'], ['correctness/e5'], ['correctness/j2a-cor2'], ['bridge/bridge-test'],
   ['a11y/axe-screens', [], '', /TOTAL VIOLATIONS 0\b/], ['a11y/axe-grid', [], 'slow', /TOTAL violations 0, pages with sideways scroll 0/]
 ];
 const args = process.argv.slice(2), quick = args.includes('--quick'), only = args.filter((a) => !a.startsWith('--'));

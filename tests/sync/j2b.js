@@ -162,14 +162,14 @@ async function lastCode(email) { const r = await (await fetch(AU + '/emulator/v1
     const p = await c2x.newPage(); p.setDefaultTimeout(8000);
     p.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
     await p.goto(SITE + '#/'); await p.waitForSelector('[data-act="up-new"]');
-    if (w < 1100) { if (!(await p.$('#rg-supporters.open'))) { await p.click('[data-act="region"][data-r="supporters"]'); } }
+    if (w < 1100) { if (!(await p.$('#rg-supporters.open'))) { await p.evaluate(() => document.querySelector('#rg-supporters').scrollIntoView()); } }
     await p.waitForSelector('[data-act="cm-hide"]'); await p.waitForTimeout(500);
     await check(p, w + ' Today, Supporters region', 'own-sup-' + w); await axe(p, w + ' Today with Supporters');
     await p.click('[data-act="cm-ask"]'); await p.waitForTimeout(200);
     await check(p, w + ' delete a comment, asking');
     ok(w + ' delete asks in place, focus on a choice', await p.evaluate(() => !!document.activeElement && /cm-del|cm-keep/.test(document.activeElement.dataset.act || '')), await p.evaluate(() => document.activeElement.dataset.act));
     await p.keyboard.press('Escape'); await p.click('[data-act="cm-keep"]').catch(() => {});
-    if (w < 1100) { await p.click('[data-act="region"][data-r="feel"]'); await p.waitForTimeout(400); }
+    if (w < 1100) { await p.evaluate(() => document.querySelector('#rg-feel').scrollIntoView()); await p.waitForTimeout(400); }
     await p.waitForSelector('[data-act="entry-share"]');
     await check(p, w + ' Today, diary region', 'own-feel-' + w); await axe(p, w + ' Today with diary');
     await p.goto(SITE + '#/settings'); await p.waitForSelector('[data-act="sync-now"]'); await p.waitForTimeout(300);

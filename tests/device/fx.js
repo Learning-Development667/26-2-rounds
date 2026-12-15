@@ -27,23 +27,24 @@ const seed = (view, region) => ({ v: 3, settings: { dumbbells: [4, 6, 8, 10], ha
   const col = await p.evaluate(() => getComputedStyle(document.querySelector('#gear')).color);
   ok('gear stays white on hover', col === 'rgb(255, 255, 255)', col);
 
-  /* 3 History cells 48 px from 1100 up */
-  for (const w of [1100, 1133, 1180, 1280, 1512]) {
+  /* 3 History cells 48 px at every width (History is the same grid in the diary at every width since v1.1.0) */
+  await p.click('[data-act="view"][data-v="history"]'); await p.waitForTimeout(250);
+  for (const w of [375, 420, 740, 1100, 1280, 1512]) {
     await p.setViewportSize({ width: w, height: 800 }); await p.waitForTimeout(250);
-    const m = await p.evaluate(() => { const c = Array.from(document.querySelectorAll('#hist2 .cell')).map(e => e.getBoundingClientRect()); return { min: Math.min.apply(null, c.map(r => Math.min(r.width, r.height))), over: document.documentElement.scrollWidth > innerWidth }; });
+    const m = await p.evaluate(() => { const c = Array.from(document.querySelectorAll('#diary .hist .cell')).map(e => e.getBoundingClientRect()); return { min: Math.min.apply(null, c.map(r => Math.min(r.width, r.height))), over: document.documentElement.scrollWidth > innerWidth }; });
     ok(w + ' History cells at least 48 px, no sideways scroll', m.min >= 47.9 && !m.over, m);
   }
   await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(250);
 
   /* 7 History: named group, one tab stop */
-  const h = await p.evaluate(() => { const g = document.querySelector('#hist2'); return { role: g.getAttribute('role'), name: g.getAttribute('aria-label'), tabbable: g.querySelectorAll('button.cell:not([tabindex="-1"])').length, total: g.querySelectorAll('button.cell').length }; });
+  const h = await p.evaluate(() => { const g = document.querySelector('#diary .hist'); return { role: g.getAttribute('role'), name: g.getAttribute('aria-label'), tabbable: g.querySelectorAll('button.cell:not([tabindex="-1"])').length, total: g.querySelectorAll('button.cell').length }; });
   ok('History is a named group with one tab stop', h.role === 'group' && h.name === 'History' && h.tabbable === 1 && h.total > 7, h);
-  await p.focus('#hist2 .cell.is-focus');
+  await p.focus('#diary .cell.is-focus');
   await p.keyboard.press('ArrowDown');
   ok('Down in History moves a week and keeps focus on the day', (await focusIso(p)) === '2027-03-02' && await p.evaluate(() => document.activeElement.classList.contains('is-focus') && document.activeElement.dataset.iso === '2027-03-02'), [await focusIso(p), await active(p)]);
-  ok('still one tab stop after moving', await p.evaluate(() => document.querySelectorAll('#hist2 button.cell:not([tabindex="-1"])').length) === 1);
-  await p.click('#hist2 .cell[data-iso="2027-02-25"]');
-  ok('click on a History day: focus stays on it, one tab stop', await p.evaluate(() => document.activeElement.dataset.iso === '2027-02-25' && document.querySelectorAll('#hist2 button.cell:not([tabindex="-1"])').length === 1), await active(p));
+  ok('still one tab stop after moving', await p.evaluate(() => document.querySelectorAll('#diary .hist button.cell:not([tabindex="-1"])').length) === 1);
+  await p.click('#diary .cell[data-iso="2027-02-25"]');
+  ok('click on a History day: focus stays on it, one tab stop', await p.evaluate(() => document.activeElement.dataset.iso === '2027-02-25' && document.querySelectorAll('#diary .hist button.cell:not([tabindex="-1"])').length === 1), await active(p));
 
   /* 1 arrows never drop the focus: sweep every control on Today */
   for (const [w, view] of [[1280, 'diary'], [375, 'diary'], [375, 'history']]) {
@@ -64,7 +65,8 @@ const seed = (view, region) => ({ v: 3, settings: { dumbbells: [4, 6, 8, 10], ha
 
   /* 1 the Change this day box is left alone by arrows */
   await p.goto(URL + '#/'); await p.waitForTimeout(300);
-  await p.click('#hist2 .cell[data-iso="2027-02-23"]');
+  await p.click('#diary .cell[data-iso="2027-02-23"]');
+  await p.click('[data-act="view"][data-v="diary"]');
   await p.click('[data-act="day-more"]');
   const inBox = await p.evaluate(() => { const e = document.querySelector('#daybox button, #daybox a'); if (e) { e.focus(); } return !!e; });
   await p.keyboard.press('ArrowRight');
@@ -81,7 +83,7 @@ const seed = (view, region) => ({ v: 3, settings: { dumbbells: [4, 6, 8, 10], ha
   ok('narrowing with focus in Feel: Feel stays open, focus not lost', await p.evaluate(() => JSON.parse(localStorage.getItem('rounds262')).ui.region === 'feel' && document.activeElement !== document.body && !!document.activeElement.closest('#rg-feel')), await active(p));
   await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
   ok('widening again: focus not lost', (await active(p)) !== 'BODY', await active(p));
-  await p.focus('#hist2 .cell.is-focus');
+  await p.click('[data-act="view"][data-v="history"]'); await p.focus('#diary .cell.is-focus');
   await p.setViewportSize({ width: 900, height: 800 }); await p.waitForTimeout(300);
   ok('narrowing with focus in History: focus lands on the day', (await active(p)) !== 'BODY', await active(p));
   await p.goto(URL + '#/settings'); await p.waitForTimeout(300);
@@ -104,7 +106,7 @@ const seed = (view, region) => ({ v: 3, settings: { dumbbells: [4, 6, 8, 10], ha
   /* 2 touch drag on the day strip in wide mode with saved view history */
   const t = await mk(1280, 800, seed('history'), { hasTouch: true });
   const bx = await t.evaluate(() => { const r = document.querySelector('#diary').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
-  ok('wide with saved History view shows the day strip', await t.evaluate(() => !!document.querySelector('#diary .bifocal') && !!document.querySelector('#hist2 .hist')));
+  ok('wide with saved History view shows History, with the switch to go back to the week', await t.evaluate(() => !!document.querySelector('#diary .hist') && !document.querySelector('#hist2') && document.querySelectorAll('[data-act="view"]').length === 2));
   await t.close();
 
   console.log(errors.length ? 'ERRORS ' + JSON.stringify(errors) : 'NO PAGE ERRORS');

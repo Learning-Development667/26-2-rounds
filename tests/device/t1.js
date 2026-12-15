@@ -1,5 +1,6 @@
 const { chromium } = require('playwright');
-const out = process.argv[2];
+const out = process.argv[2] || require('path').join(__dirname, '..', '.work', 'shots-t1');
+require('fs').mkdirSync(out, { recursive: true });
 (async () => {
   const b = await chromium.launch();
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true });
@@ -32,9 +33,9 @@ const out = process.argv[2];
   await p.click('[data-act="finish"]'); await p.waitForTimeout(900);
   await p.screenshot({ path: out + '/08-saved.png', fullPage: true });
   await p.click('[data-act="view"][data-v="history"]'); await p.waitForTimeout(400);
-  await p.click('[data-act="region"][data-r="feel"]'); await p.waitForTimeout(500);
+  await p.evaluate(() => document.querySelector('#rg-feel').scrollIntoView()); await p.waitForTimeout(500);
   await p.screenshot({ path: out + '/09-history-feel.png', fullPage: true });
-  await p.click('[data-act="region"][data-r="progress"]'); await p.waitForTimeout(1200);
+  await p.evaluate(() => document.querySelector('#rg-progress').scrollIntoView()); await p.waitForTimeout(1200);
   await p.screenshot({ path: out + '/10-progress.png', fullPage: true });
   await p.goto('http://localhost:8262/index.html#/test/start'); await p.waitForTimeout(700);
   await p.screenshot({ path: out + '/11-test.png', fullPage: true });

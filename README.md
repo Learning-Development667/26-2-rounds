@@ -13,7 +13,11 @@ Supporter page: https://learning-development667.github.io/26-2-rounds/#/supporte
 - Charts use Chart.js 4.6.3 from jsDelivr, pinned to one file with an integrity hash and loaded only when a chart is on screen. Every chart has a table, and the tables show on their own if the library cannot load.
 - Mark can download all his data from Settings, as one JSON file or as CSV tables.
 - Everything is saved on the device first. When `js/config.js` is present and Mark is signed in, his log also syncs to his own Firebase project.
-- Private data (chemo and away dates, weight, breathlessness, the safety log, unshared diary entries) is only ever stored on Mark's devices and in his private Firebase space. Firestore security rules in `firestore.rules` stop anyone else reading it.
+- Private data (chemo and away dates, weight, breathlessness, the safety log, Apple Health readings, unshared diary entries) is only ever stored on Mark's devices and in his private Firebase space. Firestore security rules in `firestore.rules` stop anyone else reading it.
+
+## Apple Health
+
+Health Auto Export on Mark's iPhone sends his Apple Health readings (heart rate, sleep, workouts, pushes and the rest) to a small Cloudflare Worker on the free plan in `bridge/`, which saves them in his private Firebase space, one document a day. The app shows them under How I feel, as recorded and never interpreted. They are never on the supporter page. See `bridge/README.md`.
 
 ## js/config.js
 

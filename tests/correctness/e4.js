@@ -64,7 +64,7 @@ const only = process.argv[2];
     const y = H.addDays(H.today, -1);
     const A = await H.device(b, { seed: { v: 4, settings: { dumbbells: [4] }, sessions: { [y]: sess('a') }, ui: {} }, auth: await auth(), hash: '#/settings' }); await idle(A);
     const B = await H.device(b, { auth: await auth(), seed: { v: 4, ui: { region: 'supporters' } } }); await idle(B);
-    await B.click('#rg-supporters [data-act="region"]').catch(() => {});
+    await B.evaluate(() => document.querySelector('#rg-supporters').scrollIntoView());
     await B.click('[data-act="up-new"]'); await B.fill('#tx', 'From the other device'); await B.click('[data-act="tool-ok"]');
     await B.waitForFunction(() => { const m = JSON.parse(localStorage.getItem('rounds262.sync')); return m && !m.dirty; }, null, { timeout: 20000 }); await B.waitForTimeout(500);
     check('the update is public', (await H.list('public_updates', tok)).length, 1);
@@ -105,7 +105,7 @@ const only = process.argv[2];
     await H.lib.clear(H.PID);
     for (const [label, pretend, want] of [['20 days ahead', H.addDays(H.today, 20), H.today], ['3 days back', H.addDays(H.today, -3), H.addDays(H.today, -3)]]) {
       const p = await H.device(b, { seed: { v: 4, settings: { dumbbells: [4] }, ui: { region: 'feel', pretend } }, auth: await auth() }); await idle(p);
-      await p.click('#rg-feel [data-act="region"]').catch(() => {});
+      await p.evaluate(() => document.querySelector('#rg-feel').scrollIntoView());
       await p.click('[data-act="feel"][data-v="4"]'); await p.click('[data-act="feel-share"]'); await p.click('[data-act="feel-save"]');
       await p.waitForFunction(() => { const m = JSON.parse(localStorage.getItem('rounds262.sync')); return m && !m.dirty; }, null, { timeout: 20000 }); await p.waitForTimeout(500);
       const docs = (await H.list('public_updates', tok)).map((d) => d.fields.date.stringValue);

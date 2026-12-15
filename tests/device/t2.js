@@ -1,6 +1,7 @@
 const withDates = (o) => { const M = require('../kit/dates.js'); o = o || {}; if (!(o.plan && o.plan.chemo)) { o.plan = Object.assign({ chemo: M.CHEMO.slice(), away: M.AWAY.map((a) => Object.assign({}, a)) }, o.plan || {}); } return o; };
 const { chromium } = require('playwright');
-const out = process.argv[2];
+const out = process.argv[2] || require('path').join(__dirname, '..', '.work', 'shots-t2');
+require('fs').mkdirSync(out, { recursive: true });
 const seed = (o) => JSON.stringify(Object.assign({ v: 1, settings: { dumbbells: [4, 6, 8, 10, 12, 15], hasChair: true }, tests: { start: { date: '2026-12-14', saved: true, style: 'full', breath: {}, notes: '', bench10: 12, shoulder10: 9, row10: 14, curl10: 8, tri10: 6 } } }, o));
 (async () => {
   const b = await chromium.launch();
@@ -83,7 +84,7 @@ const seed = (o) => JSON.stringify(Object.assign({ v: 1, settings: { dumbbells: 
   log('arrow keys ->', await focus(), 'focused el:', await p.evaluate(() => document.activeElement.className));
   await p.keyboard.press('Home'); await p.waitForTimeout(300); log('home ->', await focus());
   // diary entry
-  await p.click('[data-act="region"][data-r="feel"]'); await p.waitForTimeout(400);
+  await p.evaluate(() => document.querySelector('#rg-feel').scrollIntoView()); await p.waitForTimeout(400);
   await p.click('[data-act="feel-save"]'); await p.waitForTimeout(200);
   await p.click('[data-act="feel"][data-v="4"]'); await p.click('[data-act="energy"][data-v="3"]');
   await p.click('[data-act="feel-note"]'); await p.fill('#tx', 'Arms tired, head clear.'); await p.click('[data-act="tool-ok"]'); await p.waitForTimeout(300);

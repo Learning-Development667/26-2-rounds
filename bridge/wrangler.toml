@@ -1,0 +1,9 @@
+# 26.2 Rounds health bridge: a small Cloudflare Worker on the free plan. See bridge/README.md.
+name = "rounds-health-bridge"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Secrets, set by .github/workflows/deploy-bridge.yml from GitHub repository secrets, never written here:
+#   HEALTH_KEY                the key Health Auto Export sends in the X-Rounds-Key header
+#   FIREBASE_SERVICE_ACCOUNT  the Firebase service account JSON for rounds-262

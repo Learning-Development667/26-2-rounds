@@ -316,8 +316,8 @@ const SEED = {
   /* Mark moderates from the phone (no reload: opening the region must fetch the new comments itself) */
   await syncNow(phone);
   await phone.evaluate(() => { location.hash = '#/'; });
-  await phone.waitForSelector('[data-act="region"][data-r="supporters"]');
-  await phone.click('[data-act="region"][data-r="supporters"]');
+  await phone.waitForSelector('#rg-supporters');
+  await phone.evaluate(() => document.querySelector('#rg-supporters').scrollIntoView());
   try { await phone.waitForSelector('[data-act="cm-hide"]', { timeout: 10000 }); } catch (e) { console.log('DIAG', await phone.evaluate(() => JSON.stringify([location.hash, localStorage.getItem('rounds262.auth') && JSON.parse(localStorage.getItem('rounds262.auth')).owner, JSON.parse(localStorage.getItem('rounds262')).ui.region, (document.querySelector('#rp-supporters') || document.body).textContent.replace(/\s+/g, ' ').slice(0, 600)]))); throw e; }
   ok('B55 Mark sees the three comments and a cheer count', await phone.evaluate(() => document.querySelectorAll('#rp-supporters [data-act="cm-hide"]').length === 3 && /1 cheer/.test(document.querySelector('#rp-supporters').textContent)));
   const hideId = cms.filter((c) => c.fields.message.stringValue === 'Second one')[0].name.split('/').pop();

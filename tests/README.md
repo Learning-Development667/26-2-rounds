@@ -16,6 +16,7 @@ The chemo and away dates in `kit/dates.js` are invented. Mark's real dates are p
 | `rules/` | The Firestore security rules: only the owner can read or write private data, size limits |
 | `correctness/` | Edge cases: old versions of saved data, two devices at once, bad input, timers across restarts |
 | `a11y/` | axe accessibility checks on every screen, at phone, tablet and desktop widths, at 100% and 200% text size |
+| `bridge/` | The Apple Health bridge with made-up Health Auto Export sends: keys, totals, sleep, workouts, re-sends, big catch-ups, the rules, and the app showing the readings |
 | `plan/` | `compare.js` shows every day of the plan before and after a change to `content/plan.js` |
 
 ## How to run them

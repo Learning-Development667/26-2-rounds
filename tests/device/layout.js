@@ -37,7 +37,9 @@ const seedObj = { v: 3, settings: { dumbbells: [4, 6, 8, 9, 10, 12, 15], hasChai
   /* ---- phone: unchanged single column ---- */
   let T = await mk(375, 812); let p = T.p;
   await T.open('#/');
-  ok('phone: view switch shown, one region open', (await p.locator('[data-act="view"]').count()) === 2 && (await p.locator('.region.open').count()) === 1 && (await p.locator('#hist2').count()) === 0);
+  ok('phone: view switch shown, all four sections open, one column', (await p.locator('[data-act="view"]').count()) === 2 && (await p.locator('.region.open').count()) === 4 && (await p.locator('#hist2').count()) === 0 && await p.evaluate(() => new Set(['session', 'feel', 'progress', 'supporters'].map(id => Math.round(document.querySelector('#rg-' + id).getBoundingClientRect().left))).size === 1));
+  ok('phone: the week in one row of seven days, each at least 48 px', await p.evaluate(() => { const d = [...document.querySelectorAll('#diary .bifocal > .day')].map(e => e.getBoundingClientRect()); return d.length === 7 && new Set(d.map(r => Math.round(r.top))).size === 1 && d.every(r => r.width >= 48 && r.height >= 48); }));
+  ok('phone: charity logo once, in the header with In aid of', (await p.locator('img[data-logo]').count()) === 1 && (await p.locator('header .aid').innerText()).includes('In aid of'));
   await p.click('[data-act="kg"]', { timeout: 500 }).catch(() => {});
   await T.open('#/session/2027-02-22');
   await p.locator('[data-act="kg"]').first().click(); await p.waitForTimeout(200);
@@ -50,7 +52,7 @@ const seedObj = { v: 3, settings: { dumbbells: [4, 6, 8, 9, 10, 12, 15], hasChai
   T = await mk(768, 1024); p = T.p;
   await T.open('#/');
   let app = await box(p, '#app');
-  ok('tablet: single column about 760 wide', app.w === 760 && (await p.locator('.region.open').count()) === 1 && (await p.locator('[data-act="view"]').count()) === 2, app);
+  ok('tablet: about 760 wide, sections balanced into two columns', app.w === 760 && (await p.locator('.region.open').count()) === 4 && (await p.locator('[data-act="view"]').count()) === 2 && await p.evaluate(() => new Set(['session', 'feel', 'progress', 'supporters'].map(id => Math.round(document.querySelector('#rg-' + id).getBoundingClientRect().left))).size === 2), app);
   ok('tablet: header in one band with the charity tile', await p.evaluate(() => { const a = document.querySelector('header .aid').getBoundingClientRect(), b = document.querySelector('.brand').getBoundingClientRect(); return Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) < 6 && a.left > b.right; }));
   ok('tablet: logo still says In aid of', (await p.locator('header .aid').innerText()).includes('In aid of') && await p.evaluate(() => { const i = document.querySelector('header .aid img'); return i.naturalWidth > 0 && Math.abs(i.width / i.height - i.naturalWidth / i.naturalHeight) < 0.02; }));
   await T.open('#/session/2027-02-22');
@@ -59,16 +61,16 @@ const seedObj = { v: 3, settings: { dumbbells: [4, 6, 8, 9, 10, 12, 15], hasChai
   ok('tablet: tool is a centred panel', tb.w <= 480 && Math.abs((tb.x + tb.r) / 2 - 384) < 2 && tb.y > 20 && tb.b < 1004, tb);
   await T.ctx.close();
 
-  /* ---- MacBook: two panes, keyboard ---- */
+  /* ---- MacBook: the week across the top, sections in three balanced columns, keyboard ---- */
   T = await mk(1280, 800); p = T.p;
   await T.open('#/');
   app = await box(p, '#app');
   const L = await box(p, '.pane-l'), S = await box(p, '#stack');
-  ok('mac: content 1280 wide at most, two panes side by side', app.w === 1280 && L.r < S.x && Math.abs(L.y - S.y) < 4, { app, L, S });
-  ok('mac: days and History both on show, no switch', (await p.locator('#diary .focus-day').count()) === 1 && (await p.locator('#hist2 .cell').count()) === 21 && (await p.locator('[data-act="view"]').count()) === 0);
+  ok('mac: content 1280 wide at most, the week above the sections', app.w === 1280 && L.b <= S.y && Math.abs(L.x - S.x) < 4, { app, L, S });
+  ok('mac: the week and the view switch', (await p.locator('#diary .focus-day').count()) === 1 && (await p.locator('#diary .bifocal > .day').count()) === 7 && (await p.locator('[data-act="view"]').count()) === 2);
   ok('mac: all four regions fully open', (await p.locator('.region.open').count()) === 4 && await p.evaluate(() => [...document.querySelectorAll('.region-pad')].every(e => e.offsetHeight > 40)));
-  const cols = await p.evaluate(() => ['session', 'feel', 'progress', 'supporters'].map(id => { const r = document.querySelector('#rg-' + id).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; }));
-  ok('mac: regions in two columns, read down each', cols[0][0] === cols[1][0] && cols[2][0] === cols[3][0] && cols[2][0] > cols[0][0] && cols[1][1] > cols[0][1] && cols[3][1] > cols[2][1], cols);
+  const cols = await p.evaluate(() => ['session', 'feel', 'progress', 'supporters'].map(id => { const r = document.querySelector('#rg-' + id).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.bottom)]; }));
+  ok('mac: sections in columns, read down each, no overlap', new Set(cols.map(c => c[0])).size >= 2 && cols.every((c, i) => i === 0 || c[0] > cols[i - 1][0] || c[1] >= cols[i - 1][2]), cols);
   ok('mac: region headings are headings, not collapse buttons', (await p.locator('.region-h button').count()) === 0 && (await p.locator('h3.region-h').count()) === 4);
   /* arrow keys from anywhere */
   const foc = () => p.evaluate(() => JSON.parse(localStorage.getItem('rounds262')).ui.focus);
@@ -76,11 +78,13 @@ const seedObj = { v: 3, settings: { dumbbells: [4, 6, 8, 9, 10, 12, 15], hasChai
   ok('mac: right arrow moves the diary on a day', (await foc()) === '2027-02-24', await foc());
   await p.locator('body').press('ArrowLeft'); await p.locator('body').press('ArrowLeft'); await p.waitForTimeout(150);
   ok('mac: left arrow moves it back', (await foc()) === '2027-02-22', await foc());
-  await p.locator('#hist2 .cell.is-focus').focus();
+  await p.click('[data-act="view"][data-v="history"]'); await p.waitForTimeout(150);
+  await p.locator('#diary .cell.is-focus').focus();
   await p.keyboard.press('ArrowDown'); await p.waitForTimeout(150);
   ok('mac: down arrow in History moves a week, focus follows', (await foc()) === '2027-03-01' || (await foc()) === '2027-02-23' ? true : false, await foc());
-  ok('mac: focus stays in the History grid', await p.evaluate(() => document.activeElement.classList.contains('is-focus') && !!document.activeElement.closest('#hist2')));
+  ok('mac: focus stays in the History grid', await p.evaluate(() => document.activeElement.classList.contains('is-focus') && !!document.activeElement.closest('#diary .hist')));
   await p.keyboard.press('ArrowUp'); await p.keyboard.press('Home'); await p.waitForTimeout(150);
+  await p.click('[data-act="view"][data-v="diary"]'); await p.waitForTimeout(150);
   ok('mac: Home goes to today', (await foc()) === '2027-02-23', await foc());
   await p.click('#diary .focus-day'); await p.waitForTimeout(100);
   ok('mac: the big day goes to the Session region', await p.evaluate(() => document.activeElement.classList.contains('region-h') && !!document.activeElement.closest('#rg-session')));
@@ -90,15 +94,18 @@ const seedObj = { v: 3, settings: { dumbbells: [4, 6, 8, 9, 10, 12, 15], hasChai
   const seen = new Set();
   for (let i = 0; i < want + 12; i++) { await p.keyboard.press('Tab'); const k = await p.evaluate(() => { const a = document.activeElement; if (!a || a === document.body) { return ''; } if (!a.dataset.tk) { a.dataset.tk = Math.random().toString(36).slice(2); } return a.dataset.tk; }); if (k) { seen.add(k); } }
   ok('mac: Tab reaches every control on Today', seen.size >= want, { want, got: seen.size });
-  await p.focus('#hist2 .cell.is-focus'); for (const k of ['ArrowRight','ArrowDown','ArrowLeft','ArrowUp']) { await p.keyboard.press(k); }
-  ok('mac: arrows reach the other History days', await p.evaluate(() => document.activeElement.classList.contains('cell') && !!document.activeElement.closest('#hist2')));
+  await p.click('[data-act="view"][data-v="history"]'); await p.waitForTimeout(150);
+  await p.focus('#diary .cell.is-focus'); for (const k of ['ArrowRight','ArrowDown','ArrowLeft','ArrowUp']) { await p.keyboard.press(k); }
+  ok('mac: arrows reach the other History days', await p.evaluate(() => document.activeElement.classList.contains('cell') && !!document.activeElement.closest('#diary .hist')));
   const ring = await p.evaluate(() => { const a = document.activeElement; const cs = getComputedStyle(a); return cs.outlineStyle + ' ' + cs.outlineWidth; });
   ok('mac: keyboard focus shows a 3 px ring', ring === 'solid 3px', ring);
   /* hover */
   await T.open('#/');
-  const hv = async sel => { const before = await p.evaluate(s => getComputedStyle(document.querySelector(s)).backgroundColor, sel); await p.hover(sel); await p.waitForTimeout(60); const after = await p.evaluate(s => getComputedStyle(document.querySelector(s)).backgroundColor, sel); return before !== after; };
+  const hv = async sel => { await p.mouse.move(1, 1); await p.waitForTimeout(30); const before = await p.evaluate(s => getComputedStyle(document.querySelector(s)).backgroundColor, sel); await p.hover(sel); await p.waitForTimeout(60); const after = await p.evaluate(s => getComputedStyle(document.querySelector(s)).backgroundColor, sel); return before !== after; };
   ok('mac: hover state on a day strip', await hv('#diary .strip[data-act]'));
-  ok('mac: hover state on a History cell', await hv('#hist2 .cell:not(.is-focus)[data-act]'));
+  await p.click('[data-act="view"][data-v="history"]'); await p.waitForTimeout(150);
+  ok('mac: hover state on a History cell', await hv('#diary .cell:not(.is-focus)[data-act]'));
+  await p.click('[data-act="view"][data-v="diary"]'); await p.waitForTimeout(150);
   ok('mac: hover state on a face', await hv('.face'));
   ok('mac: hover state on a button', await hv('#rp-session .btn'));
   /* keypad by keyboard */
@@ -158,9 +165,10 @@ const seedObj = { v: 3, settings: { dumbbells: [4, 6, 8, 9, 10, 12, 15], hasChai
   T = await mk(1280, 800); p = T.p;
   await T.open('#/');
   await p.setViewportSize({ width: 800, height: 800 }); await p.waitForTimeout(300);
-  ok('resize to tablet: back to one column with the switch', (await p.locator('.region.open').count()) === 1 && (await p.locator('[data-act="view"]').count()) === 2 && (await p.locator('#hist2').count()) === 0);
+  const colsAt = () => p.evaluate(() => new Set(['session', 'feel', 'progress', 'supporters'].map(id => Math.round(document.querySelector('#rg-' + id).getBoundingClientRect().left))).size);
+  ok('resize to tablet: two columns, the week and the switch kept', (await p.locator('.region.open').count()) === 4 && (await p.locator('[data-act="view"]').count()) === 2 && (await p.locator('#diary .bifocal > .day').count()) === 7 && (await colsAt()) === 2);
   await p.setViewportSize({ width: 1400, height: 900 }); await p.waitForTimeout(300);
-  ok('resize to MacBook: two panes again', (await p.locator('.region.open').count()) === 4 && (await p.locator('#hist2 .cell').count()) === 21);
+  ok('resize to MacBook: more columns again', (await p.locator('.region.open').count()) === 4 && (await colsAt()) >= 2);
   await T.ctx.close();
 
   /* ---- 200% text at each width ---- */

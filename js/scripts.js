@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.0.2';
+  var VERSION = '1.1.0';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 6;
@@ -1598,58 +1598,59 @@
     if (!storageOk) {
       h += '<div class="note warn banner">' + ic('info', 20) + '<div class="grow">This browser is not letting the app save. Anything you log will be lost when you close it. Check you are not in private browsing.</div></div>';
     }
-    var W = wide();
-    var nav = '<div class="diary-nav"><button class="btn quiet" data-act="step" data-n="-1" id="nav-prev">' + ic('chevL', 20) + '<span>Earlier</span></button>' +
-      '<button class="btn quiet" data-act="goto-today">Today</button>' +
-      '<button class="btn quiet" data-act="step" data-n="1" id="nav-next"><span>Later</span>' + ic('chevR', 20) + '</button></div>';
-    h += '<div class="today"><section class="pane-l" aria-label="Training diary"><div class="diary-bar"><p class="wk" id="wk"></p>' +
-      /* On a wide screen the days and History are both on show, so there is nothing to switch */
-      (W ? '' : '<div class="seg" role="group" aria-label="Diary view">' +
-        '<button data-act="view" data-v="diary" aria-pressed="' + (state.ui.view === 'diary') + '">Days</button>' +
-        '<button data-act="view" data-v="history" aria-pressed="' + (state.ui.view === 'history') + '">' + ic('grid', 18) + 'History</button></div>') + '</div>' +
-      (W ? '<div id="diary" tabindex="-1"></div>' + nav + '<div id="histbar"></div><div id="hist2" tabindex="-1" role="group" aria-label="History"></div>'
-        : '<div id="histbar"></div><div id="diary" tabindex="-1"></div>' + nav) + '</section>';
+    /* One layout at every width: a week of days in a row (or the History grid), then the four sections as cards that
+       the browser balances into two columns when there is room, so no column leaves a hole under it */
+    var nav = '<div class="diary-nav"><button class="btn quiet icon-only" data-act="step" data-n="-1" id="nav-prev">' + ic('chevL', 20) + '</button>' +
+      '<button class="btn quiet icon-only" data-act="step" data-n="1" id="nav-next">' + ic('chevR', 20) + '</button></div>';
+    h += '<div class="today"><section class="pane-l" aria-label="Training diary"><div class="diary-bar"><p class="wk" id="wk"></p>' + nav + '</div>' +
+      '<div id="histbar"></div><div id="diary" tabindex="-1"></div>' +
+      '<div class="diary-foot"><div class="seg seg-view" role="group" aria-label="Diary view">' +
+        '<button data-act="view" data-v="diary" aria-pressed="' + (state.ui.view === 'diary') + '">Week</button>' +
+        '<button data-act="view" data-v="history" aria-pressed="' + (state.ui.view === 'history') + '">' + ic('grid', 18) + 'History</button></div>' +
+      '<button class="btn quiet slim" data-act="goto-today">Today</button></div></section>';
     var regs = REGIONS.map(function (r) {
-      var open = W || state.ui.region === r.id;
-      var inner = '<span class="ri">' + ic(r.icon, 22) + '</span><span class="rg"><span class="rt" id="rt-' + r.id + '">' + r.name + '</span>' +
+      var inner = '<span class="ri">' + ic(r.icon, 20) + '</span><span class="rg"><span class="rt" id="rt-' + r.id + '">' + r.name + '</span>' +
         '<span class="slice" id="sl-' + r.id + '"></span></span>';
-      return '<section class="region' + (open ? ' open' : '') + '" id="rg-' + r.id + '" aria-labelledby="rt-' + r.id + '">' +
-        (W ? '<h3 class="region-h" tabindex="-1"><span class="region-hd">' + inner + '</span></h3>'
-          : '<h3 class="region-h"><button data-act="region" data-r="' + r.id + '" aria-expanded="' + open + '" aria-controls="rb-' + r.id + '">' + inner + '<span class="chev">' + ic('chevD', 20) + '</span></button></h3>') +
+      return '<section class="region open" id="rg-' + r.id + '" aria-labelledby="rt-' + r.id + '">' +
+        '<h3 class="region-h" tabindex="-1"><span class="region-hd">' + inner + '</span></h3>' +
         '<div class="region-body" id="rb-' + r.id + '"><div class="region-in"><div class="region-pad" id="rp-' + r.id + '"></div></div></div></section>';
     });
-    /* Wide: two columns, read down each one. Session and How I feel, then Progress and Supporters. */
-    h += '<div class="stack" id="stack">' + (W ? '<div class="col">' + regs[0] + regs[1] + '</div><div class="col">' + regs[2] + regs[3] + '</div>' : regs.join('')) + '</div></div>';
+    h += '<div class="stack" id="stack">' + regs.join('') + '</div></div>';
     return h;
   }
   function afterToday() {
+    /* Supporters is always on show, so new comments and cheers are fetched whenever Today is drawn (at most every 15 s) */
+    if (isOwner()) { loadPublic(Date.now() - S.at > 15000); }
     paintDiary();
     REGIONS.forEach(function (r) { paintRegion(r.id); });
     paintSlices();
     bindDiary();
   }
 
-  /* ----- Bifocal diary: today full size in the middle, narrow strips either side ----- */
-  function sideCount() {
-    var w = ($('#diary') || document.body).clientWidth || 328;
-    var rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    return clamp(Math.floor((w - 8.25 * rem) / (3 * rem + 6) / 2), 0, 5);
+  /* ----- The diary: a week of days in a row ----- */
+  /* A short word under each day of the week row */
+  var KIND_ABBR = { strengthA: 'Str A', strengthB: 'Str B', bag: 'Bag', yoga: 'Yoga', chair: 'Chair', band: 'Band', bands: 'Bands', long: 'Long', easy: 'Easy', travel: 'Travel', rest: 'Rest', off: 'Off', chemo: 'Chemo', test: 'Test', race: 'Race' };
+  function dayWord(p, st) {
+    if (st === 'done') { return 'Done'; }
+    if (st === 'cancelled') { return 'Skipped'; }
+    if (st === 'stopped') { return 'Stopped'; }
+    return KIND_ABBR[p.kind] || p.short || '';
   }
   function stripHtml(iso) {
     var r = range();
-    if (iso < r.lo || iso > r.hi) { return '<span class="strip" aria-hidden="true"></span>'; }
+    if (iso < r.lo || iso > r.hi) { return '<span class="day strip out" aria-hidden="true"><span class="dw">' + WD3[dow(iso)] + '</span><span class="dn">' + toDate(iso).getUTCDate() + '</span></span>'; }
     var p = dayPlan(iso), st = dayStatus(p), d = toDate(iso);
     return '<button class="day strip st-' + st + (iso === today() ? ' is-today' : '') + '" data-act="focus" data-iso="' + iso + '">' +
       '<span class="dw">' + WD3[p.dow] + '</span> <span class="dn">' + d.getUTCDate() + '</span> ' +
       '<span class="vh">' + MO[d.getUTCMonth()] + '. ' + esc(p.title) + '. ' + STATUS_WORD[st] + '.' + (iso === today() ? ' Today.' : '') + '</span>' +
-      '<span class="di">' + ic(statusIcon(p, st), 20) + '</span><span class="bar"></span></button>';
+      '<span class="dt" aria-hidden="true">' + esc(dayWord(p, st)) + '</span><span class="bar"></span></button>';
   }
   function focusHtml(iso) {
     var p = dayPlan(iso), st = dayStatus(p), d = toDate(iso), isT = iso === today();
     return '<button class="day focus-day st-' + st + (isT ? ' is-today' : '') + '" data-act="region" data-r="session" data-fd="1">' +
-      '<span class="dw">' + (isT ? 'Today<span class="vh">, ' + WD[p.dow] + '</span>' : WD[p.dow]) + '</span> <span class="dn">' + d.getUTCDate() + '</span> <span class="dm">' + MO3[d.getUTCMonth()] + '</span> ' +
-      '<span class="dt"><span class="di">' + ic(statusIcon(p, st), 18) + '</span>' + esc(p.short) + '</span> ' +
-      '<span class="ds">' + statusPill(p, st) + '</span><span class="vh">. Show the session.</span><span class="bar"></span></button>';
+      '<span class="dw">' + (isT ? 'Today<span class="vh">, ' + WD[p.dow] + '</span>' : WD3[p.dow]) + '</span> <span class="dn">' + d.getUTCDate() + '</span> ' +
+      '<span class="vh">' + MO[d.getUTCMonth()] + '. ' + esc(p.title) + '. ' + STATUS_WORD[st] + '.</span>' +
+      '<span class="dt" aria-hidden="true">' + esc(dayWord(p, st)) + '</span><span class="vh">. Show the session.</span><span class="bar"></span></button>';
   }
   function historyHtml() {
     var f = state.ui.focus, n = state.ui.histN, t = today(), r = range();
@@ -1662,33 +1663,29 @@
         '<span class="vh">' + WD[p.dow] + '</span> <span class="dn">' + toDate(iso).getUTCDate() + '</span> <span class="vh">' + MO[toDate(iso).getUTCMonth()] + '. ' + esc(p.title) + '. ' + STATUS_WORD[st] + '.' + (iso === t ? ' Today.' : '') + '</span>' +
         '<span class="di">' + ic(statusIcon(p, st), 18) + '</span><span class="bar"></span></button>';
     }
-    return '<div class="hist"><div class="hist-head" aria-hidden="true">' + WD3.map(function (w) { return '<span>' + w + '</span>'; }).join('') + '</div><div class="hist-grid">' + cells + '</div></div>';
+    return '<div class="hist" role="group" aria-label="History"><div class="hist-head" aria-hidden="true">' + WD3.map(function (w) { return '<span>' + w + '</span>'; }).join('') + '</div><div class="hist-grid">' + cells + '</div></div>';
   }
   function paintDiary(dir) {
     var host = $('#diary');
     if (!host) { return; }
-    var W = wide(), h2 = $('#hist2'), had2 = !!h2 && h2.contains(document.activeElement);
-    var f = state.ui.focus, hadFocus = host.contains(document.activeElement), hist = !W && state.ui.view === 'history', i, n, h = '';
+    var f = state.ui.focus, hadFocus = host.contains(document.activeElement), hist = state.ui.view === 'history', i, iso, h = '';
     if (hist) { h = historyHtml(); }
     else {
-      n = sideCount();
-      for (i = -n; i < 0; i++) { h += stripHtml(addDays(f, i)); }
-      h += focusHtml(f);
-      for (i = 1; i <= n; i++) { h += stripHtml(addDays(f, i)); }
+      /* The week the day is in, Monday to Sunday, in one row */
+      var mon = addDays(f, -dow(f));
+      for (i = 0; i < 7; i++) { iso = addDays(mon, i); h += iso === f ? focusHtml(iso) : stripHtml(iso); }
       h = '<div class="bifocal">' + h + '</div>';
     }
     host.innerHTML = h;
     host.style.touchAction = hist ? 'pan-y' : 'none';
     /* Browsers that know pan-down scroll the page themselves; the rest ignore this line and keep 'none' */
     if (!hist) { host.style.touchAction = 'pan-down'; }
-    if (dir && host.firstChild) { host.firstChild.classList.add(dir > 0 ? 'slide-l' : 'slide-r'); }
+    var wkKey = hist ? 'h' + f : addDays(f, -dow(f));
+    if (dir && host.firstChild && (hist || host.dataset.wk !== wkKey)) { host.firstChild.classList.add(dir > 0 ? 'slide-l' : 'slide-r'); }
+    host.dataset.wk = wkKey;
     var p = dayPlan(f);
     $('#wk').textContent = p.week != null ? 'Week ' + p.week + (p.repeat ? ', again' : '') + ' · ' + P.phases[p.phase].name : (p.kind === 'before' ? 'Starts ' + fmtDay(P.start) : 'Plan finished');
-    if (h2) {
-      h2.innerHTML = historyHtml();
-      if (had2) { ($('.cell.is-focus', h2) || h2).focus({ preventScroll: true }); }
-    }
-    $('#histbar').innerHTML = hist || W ? '<div class="diary-bar"><p class="wk">' + esc(histRangeText()) + '</p><div class="seg" role="group" aria-label="Days shown">' + [7, 14, 21].map(function (k) {
+    $('#histbar').innerHTML = hist ? '<div class="diary-bar"><p class="wk">' + esc(histRangeText()) + '</p><div class="seg" role="group" aria-label="Days shown">' + [7, 14, 21].map(function (k) {
       return '<button data-act="histn" data-n="' + k + '" aria-pressed="' + (state.ui.histN === k) + '" aria-label="' + k + ' days">' + k + '</button>';
     }).join('') + '</div></div>' : '';
     $$('[data-act="view"]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.v === state.ui.view)); });
@@ -1711,13 +1708,13 @@
     T.msg = null; T.dayOpen = false; T.reason = '';
     if (T.confirm === 'cancel') { T.confirm = null; }
     save();
-    paintDiary(dir); paintRegion('session'); paintSlices();
+    paintDiary(dir); paintRegion('session'); paintRegion('feel'); paintSlices();
     var p = dayPlan(iso);
     say(fmtLong(iso) + '. ' + p.title + '. ' + STATUS_WORD[dayStatus(p)] + '.');
     return true;
   }
   function stepDay(n) {
-    var r = range(), step = !wide() && state.ui.view === 'history' ? n * 7 : n, to = addDays(state.ui.focus, step);
+    var r = range(), step = state.ui.view === 'history' ? n * 7 : n, to = addDays(state.ui.focus, step);
     to = to < r.lo ? r.lo : to > r.hi ? r.hi : to;
     return setFocusDay(to, n);
   }
@@ -1730,7 +1727,7 @@
     if (had && document.activeElement === document.body && !focusKey(key)) { ($('#diary .focus-day') || $('#diary .cell.is-focus') || $('#diary')).focus({ preventScroll: true }); }
   }
   function setView(v) {
-    if (state.ui.view === v || wide()) { return; }
+    if (state.ui.view === v) { return; }
     state.ui.view = v; save();
     paintDiary();
     say(v === 'history' ? 'History view.' : 'Days view.');
@@ -1756,8 +1753,8 @@
         if (host.firstChild && !reduced()) { host.firstChild.style.transform = 'translateX(' + (dx * 0.5) + 'px)'; }
       } else {
         /* Pull down on the days, from the top of the page, to open History. History itself scrolls as normal. */
-        var days = wide() || state.ui.view === 'diary';
-        if (!wide() && state.ui.view === 'diary' && dy > 64 && window.scrollY <= 0) { d = null; setView('history'); return; }
+        var days = state.ui.view === 'diary';
+        if (state.ui.view === 'diary' && dy > 64 && window.scrollY <= 0) { d = null; setView('history'); return; }
         if (d.touch && days && !(host.style.touchAction === 'pan-down' && e.clientY < d.ly)) { window.scrollBy(0, d.ly - e.clientY); }
         d.ly = e.clientY;
       }
@@ -1767,7 +1764,7 @@
       var dx = e.clientX - d.x, was = d;
       d = null;
       if (was.ax === 'x' && e.type === 'pointerup' && Math.abs(dx) > 24) {
-        var steps = !wide() && state.ui.view === 'history' ? 1 : Math.max(1, Math.round(Math.abs(dx) / 54));
+        var steps = state.ui.view === 'history' ? 1 : Math.max(1, Math.round(Math.abs(dx) / 54));
         if (!stepDay(dx < 0 ? steps : -steps) && host.firstChild) { host.firstChild.style.transform = ''; }
       } else if (host.firstChild) { host.firstChild.style.transform = ''; }
     }
@@ -1793,10 +1790,7 @@
       var r = range(), to = addDays(state.ui.focus, n);
       setFocusDay(to < r.lo ? r.lo : to > r.hi ? r.hi : to, n);
     }
-    host.addEventListener('keydown', function (e) { keys(e, !wide() && state.ui.view === 'history'); });
-    /* On a wide screen the History grid sits under the days, with its own up and down */
-    var h2 = $('#hist2');
-    if (h2) { h2.addEventListener('keydown', function (e) { keys(e, true); }); }
+    host.addEventListener('keydown', function (e) { keys(e, state.ui.view === 'history'); });
   }
 
   /* ----- The four regions ----- */
@@ -1824,26 +1818,15 @@
       if (Date.now() - S.at > 15000) { loadPublic(true); }
       if (Date.now() - meta.at > 60000) { syncSoon(1500); }
     }
-    if (wide()) {
-      /* All four are on show already: just go to it */
-      state.ui.region = id; save();
-      var hd = $('#rg-' + id + ' .region-h');
-      if (hd) { hd.focus(); }
-      return;
-    }
+    /* All four are on show: go to it */
     state.ui.region = id; save();
-    REGIONS.forEach(function (r) {
-      var sec = $('#rg-' + r.id), on = r.id === id;
-      if (!sec) { return; }
-      sec.classList.toggle('open', on);
-      $('.region-h button', sec).setAttribute('aria-expanded', String(on));
-    });
-    paintRegion(id);
-    var sec = $('#rg-' + id);
+    var sec = $('#rg-' + id), hd = sec && $('.region-h', sec);
+    if (!sec) { return; }
+    if (hd) { hd.focus({ preventScroll: true }); }
     setTimeout(function () {
       var top = sec.getBoundingClientRect().top;
       if (top < 0 || top > window.innerHeight * 0.6) { sec.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' }); }
-    }, reduced() ? 0 : 260);
+    }, 0);
   }
 
   function miniList(spec, iso) {
@@ -1918,6 +1901,7 @@
     h += isT ? laser(inner) : '<div class="plain-card">' + inner + '</div>';
     h += nearNote;
     h += dayTools(iso, p, log);
+    h += comingUp(iso);
     if (!testSaved('start') && p.kind !== 'test' && p.kind !== 'before' && iso >= testDef('start').dates[0]) {
       h += '<a class="link-btn" href="#/test/start">' + ic('clip', 20) + 'The Start Line test is not saved yet</a>';
     }
@@ -1929,9 +1913,22 @@
     return h;
   }
 
+  function comingUp(iso) {
+    var r = range(), rows = [], i, d, q;
+    for (i = 1; i <= 3; i++) {
+      d = addDays(iso, i);
+      if (d > r.hi) { break; }
+      q = dayPlan(d);
+      rows.push('<li><button class="soon-row st-' + dayStatus(q) + '" data-act="focus" data-iso="' + d + '"><span class="soon-d">' + esc(i === 1 && iso === today() ? 'Tomorrow' : fmtDay(d)) + '</span>' +
+        '<span class="soon-t">' + ic(KIND_ICON[q.kind] || 'cal', 18) + '<span>' + esc(q.title) + '</span></span>' + (q.when && TRAIN[q.kind] ? '<span class="soon-m">' + esc(q.when) + '</span>' : '') + '</button></li>');
+    }
+    return rows.length ? '<div class="soon"><h4 class="sub-h">Coming up</h4><ul>' + rows.join('') + '</ul></div>' : '';
+  }
+
   function regionFeel() {
     var d = state.ui.draft, t = today(), h = '';
     if (T.msg && T.msg.r === 'feel') { h += mnote(T.msg.kind || 'ok', esc(T.msg.text), T.msg.icon || (T.msg.kind === 'warn' ? 'info' : 'lock')); }
+    h += healthHtml(state.ui.focus);
     h += '<div><p class="field-l" id="fl-feel">How do you feel right now?</p><div class="faces" role="group" aria-labelledby="fl-feel">' + FEEL.map(function (w, i) {
       return '<button class="face" data-act="feel" data-v="' + (i + 1) + '" aria-pressed="' + (d.feeling === i + 1) + '">' + face(i + 1) + '<span>' + w + '</span></button>';
     }).join('') + '</div></div>';
@@ -1946,9 +1943,10 @@
     }
     h += '<button class="btn" data-act="feel-save">Save entry</button>';
     h += '<p class="tag">' + ic('lock', 16) + (mineToShare ? 'Entries are private unless you switch on Share with supporters.' : 'Entries are private. Only you can see them.') + '</p>';
-    var list = state.diary.slice().reverse().slice(0, 12);
+    var all = state.diary.slice().reverse(), list = all.slice(0, T.allEntries ? 12 : 3);
     if (!list.length) { h += '<p class="muted">Your diary entries will appear here.</p>'; }
     else {
+      h += '<h4 class="sub-h">Diary</h4>';
       h += '<ul class="entries">' + list.map(function (e) {
         var conf = T.confirm === 'entry:' + e.id, when = (e.date === t ? 'today' : esc(fmtDay(e.date))) + ', ' + esc(e.time);
         return '<li class="entry" data-sid="entry:' + esc(e.id) + '"><div class="entry-h">' + face(e.feeling, 22) + '<span>' + FEEL[e.feeling - 1] + '</span>' +
@@ -1961,8 +1959,75 @@
             : '<div class="entry-acts">' + (mineToShare ? '<button class="link-btn small" data-act="entry-share" data-id="' + esc(e.id) + '" aria-label="' + (e.shared ? 'Stop sharing' : 'Share with supporters') + ': entry from ' + when + '">' + (e.shared ? 'Stop sharing' : 'Share with supporters') + '</button>' : '') +
               '<button class="link-btn small" data-act="entry-ask" data-id="' + esc(e.id) + '" aria-label="Delete: entry from ' + when + '">Delete</button></div>') + '</li>';
       }).join('') + '</ul>';
+      if (all.length > 3) { h += '<button class="link-btn small" data-act="entries-all" aria-expanded="' + !!T.allEntries + '">' + (T.allEntries ? 'Show the latest 3' : 'Show ' + Math.min(all.length, 12) + ' entries') + '</button>'; }
     }
     return h;
+  }
+
+  /* ----- Apple Health on the day: shown as recorded, never judged ----- */
+  var H_LABEL = {
+    heart_rate: 'Heart rate', resting_heart_rate: 'Resting heart rate', heart_rate_variability: 'Heart rate variability', walking_heart_rate_average: 'Walking heart rate',
+    respiratory_rate: 'Breathing rate', blood_oxygen_saturation: 'Blood oxygen', step_count: 'Steps', push_count: 'Wheelchair pushes', wheelchair_distance: 'Wheelchair distance',
+    distance_wheelchair: 'Wheelchair distance', active_energy: 'Active energy', basal_energy_burned: 'Resting energy', apple_exercise_time: 'Exercise minutes',
+    apple_stand_hour: 'Stand hours', apple_stand_time: 'Stand minutes', apple_move_time: 'Move minutes', flights_climbed: 'Flights climbed', walking_running_distance: 'Walking distance',
+    vo2_max: 'VO2 max', apple_sleeping_wrist_temperature: 'Wrist temperature overnight', time_in_daylight: 'Time in daylight', cardio_recovery: 'Cardio recovery',
+    physical_effort: 'Physical effort', weight_body_mass: 'Weight', body_fat_percentage: 'Body fat', environmental_audio_exposure: 'Noise around you', headphone_audio_exposure: 'Headphone volume',
+    mindful_minutes: 'Mindful minutes', six_minute_walking_test_distance: 'Six-minute walk', walking_speed: 'Walking speed', walking_step_length: 'Step length'
+  };
+  var H_UNIT = { 'count/min': 'bpm', 'ms': 'ms', 'kcal': 'kcal', 'count': '', '%': '%', 'min': 'min', 'hr': 'h', 'km': 'km', 'mi': 'miles', 'degC': '°C', 'ml/(kg·min)': 'ml/kg/min' };
+  function hLabel(k) { return H_LABEL[k] || (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, ' '); }
+  function hNum(v) { return v == null ? '' : Math.abs(v) >= 100 ? String(Math.round(v)) : String(Math.round(v * 10) / 10); }
+  function hUnit(u) { return H_UNIT[u] != null ? H_UNIT[u] : (u || ''); }
+  function hVal(k, m) {
+    var u = hUnit(m.u), w = function (v) { return hNum(v) + (u ? ' ' + u : ''); };
+    if (m.tot != null) { return w(m.tot); }
+    if (k === 'heart_rate') { return hNum(m.min) + ' to ' + hNum(m.max) + ' bpm, average ' + hNum(m.avg); }
+    return m.n > 1 && m.min !== m.max ? w(m.avg) + ' average (' + hNum(m.min) + ' to ' + hNum(m.max) + ')' : w(m.avg);
+  }
+  function hMins(n) { return Math.floor(n / 60) + ' h ' + (n % 60) + ' m'; }
+  function hrLine(pts, label) {
+    var v = pts.filter(function (x) { return x != null; });
+    if (v.length < 2) { return ''; }
+    var lo = Math.min.apply(null, v), hi = Math.max.apply(null, v), span = Math.max(hi - lo, 10), n = pts.length - 1, d = '', i;
+    for (i = 0; i <= n; i++) { if (pts[i] != null) { d += (d ? ' L' : 'M') + (i / n * 300).toFixed(1) + ' ' + (56 - (pts[i] - lo) / span * 50).toFixed(1); } }
+    return '<svg class="hr-line" viewBox="0 0 300 60" preserveAspectRatio="none" role="img" aria-label="' + esc(label) + '"><path d="' + d + '" fill="none" stroke="currentColor" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>';
+  }
+  function healthHtml(iso) {
+    var day = HEALTH.days[iso];
+    if (!day) {
+      return isOwner() && iso === today() && !Object.keys(HEALTH.days).length ? '<p class="tag hl-none">' + ic('heart', 16) + 'Apple Health readings show here once Health Auto Export is sending them.</p>' : '';
+    }
+    var m = day.m || {}, tiles = [], h = '';
+    var tile = function (lab, val) { tiles.push('<div class="hl-tile"><span class="hl-lab">' + esc(lab) + '</span><span class="hl-val">' + esc(val) + '</span></div>'); };
+    if (day.sleep && day.sleep.asleep) { tile('Sleep', hMins(day.sleep.asleep)); }
+    if (m.resting_heart_rate) { tile('Resting heart rate', hNum(m.resting_heart_rate.last) + ' bpm'); }
+    if (m.heart_rate_variability) { tile('Heart rate variability', hNum(m.heart_rate_variability.avg) + ' ms'); }
+    if (m.push_count && m.push_count.tot) { tile('Pushes', hNum(m.push_count.tot)); }
+    else if (m.step_count && m.step_count.tot) { tile('Steps', hNum(m.step_count.tot)); }
+    if (m.active_energy && m.active_energy.tot) { tile('Active energy', hNum(m.active_energy.tot) + ' ' + hUnit(m.active_energy.u)); }
+    if (m.blood_oxygen_saturation) { tile('Blood oxygen', hNum(m.blood_oxygen_saturation.avg) + ' %'); }
+    h += '<div class="hl"><div class="hl-h"><h4 class="sub-h">Apple Health</h4><span class="tag">' + ic('lock', 15) + 'Private · ' + esc(iso === today() ? 'today' : fmtDay(iso)) + '</span></div>';
+    if (tiles.length) { h += '<div class="hl-tiles">' + tiles.slice(0, 6).join('') + '</div>'; }
+    (day.w || []).forEach(function (w) {
+      var hr = w.hrAvg != null ? 'Heart rate average ' + w.hrAvg + (w.hrMax != null ? ', highest ' + w.hrMax : '') + ' bpm' : '';
+      var kc = w.x && w.x.activeEnergyBurned ? Math.round(w.x.activeEnergyBurned.q) + ' ' + (w.x.activeEnergyBurned.u || 'kcal') : '';
+      h += '<div class="hl-w"><p><strong>' + esc(w.name) + '</strong> <span class="muted">' + esc((w.start || '') + (w.min ? ' · ' + w.min + ' min' : '') + (kc ? ' · ' + kc : '')) + '</span></p>' +
+        (hr ? '<p class="small">' + esc(hr) + '</p>' : '') + (w.curve ? hrLine(w.curve, 'Heart rate through ' + w.name + (hr ? '. ' + hr : '')) : '') + '</div>';
+    });
+    if (day.hrH && day.hrH.filter(function (x) { return x != null; }).length > 3) {
+      h += '<p class="small muted">Heart rate through the day, hour by hour</p>' + hrLine(day.hrH, 'Heart rate through the day, hour by hour. ' + day.hrH.map(function (v, i) { return v == null ? '' : i + ':00 ' + v; }).filter(String).join(', '));
+    }
+    var keys = Object.keys(m).sort(function (a, b) { return hLabel(a).localeCompare(hLabel(b)); });
+    if (keys.length || day.sleep) {
+      var open = T.healthAll === iso;
+      h += '<button class="link-btn small" data-act="health-all" aria-expanded="' + open + '">' + (open ? 'Hide all readings' : 'All ' + (keys.length + (day.sleep ? 1 : 0)) + ' readings') + '</button>';
+      if (open) {
+        h += '<dl class="kv hl-all">' + (day.sleep ? '<div><dt>Sleep</dt><dd>' + esc(hMins(day.sleep.asleep || 0)) + '<small>' + esc(['deep', 'core', 'rem', 'awake'].filter(function (k) { return day.sleep[k]; }).map(function (k) { return (k === 'rem' ? 'REM' : k.charAt(0).toUpperCase() + k.slice(1)) + ' ' + hMins(day.sleep[k]); }).join(', ') + (day.sleep.start ? '. ' + day.sleep.start + ' to ' + day.sleep.end : '')) + '</small></dd></div>' : '') +
+          keys.map(function (k) { return '<div><dt>' + esc(hLabel(k)) + '</dt><dd>' + esc(hVal(k, m[k])) + '</dd></div>'; }).join('') + '</dl>';
+      }
+    }
+    h += '<p class="tag">As recorded by your watch and phone.' + (HEALTH.at ? ' Last received ' + esc(new Date(HEALTH.at).toTimeString().slice(0, 5)) + (realToday() === new Date(HEALTH.at).toISOString().slice(0, 10) ? '' : ', ' + esc(fmtDay(new Date(HEALTH.at).toISOString().slice(0, 10)))) + '.' : '') + '</p>';
+    return h + '</div>';
   }
 
   function regionProgress() {
@@ -1986,7 +2051,8 @@
     h += '</div>';
     var sr = startRows();
     if (sr.length) {
-      h += '<div><h4 class="sub-h">Starting weights</h4>' + startTable(sr) + '</div>';
+      /* The full list is also in Settings; here it is one tap away so Today stays short */
+      h += '<div><button class="link-btn" data-act="weights-all" aria-expanded="' + !!T.showWeights + '">' + ic('chevD', 20) + (T.showWeights ? 'Hide starting weights' : 'Starting weights (' + sr.length + ')') + '</button>' + (T.showWeights ? startTable(sr) : '') + '</div>';
     }
     var ws = weightSeries(), lw = ws[ws.length - 1];
     h += fuelNote();
@@ -2471,6 +2537,53 @@
     }
     return step();
   }
+  /* ----- Apple Health readings: the health bridge writes one document a day under private/state/health. Only the
+     small summary of each day is fetched, and only days that changed since the last fetch. Kept apart from the log:
+     the app never changes them, and they are never on the supporter page. ----- */
+  var HKEY = KEY + '.health';
+  function healthLoad() {
+    try { var h = JSON.parse(localStorage.getItem(HKEY) || 'null'); if (h && h.days && typeof h.days === 'object') { return h; } } catch (e) { /* start again */ }
+    return { at: 0, got: 0, days: {} };
+  }
+  var HEALTH = healthLoad();
+  function healthSave() { try { localStorage.setItem(HKEY, JSON.stringify(HEALTH)); } catch (e) { /* the readings are fetched again next time */ } }
+  function healthPull(tok) {
+    var added = 0;
+    function page(after) {
+      var q = { structuredQuery: { from: [{ collectionId: 'health' }], select: { fields: [{ fieldPath: 'at' }, { fieldPath: 'sum' }] },
+        where: { fieldFilter: { field: { fieldPath: 'at' }, op: 'GREATER_THAN', value: { integerValue: String(after) } } },
+        orderBy: [{ field: { fieldPath: 'at' }, direction: 'ASCENDING' }], limit: 50 } };
+      return http(fsUrl('/private/state:runQuery'), { method: 'POST', json: q, token: tok }).then(function (rows) {
+        var docs = (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.document; }).map(function (r) { return docOut(r.document); });
+        docs.forEach(function (d) {
+          var sum = null;
+          try { sum = JSON.parse(d.sum); } catch (e) { sum = null; }
+          if (sum && isIso(d._id)) { HEALTH.days[d._id] = sum; added++; }
+          if (d.at > HEALTH.at) { HEALTH.at = d.at; }
+        });
+        return docs.length === 50 ? page(HEALTH.at) : null;
+      });
+    }
+    return page(HEALTH.at || 0).then(function () {
+      HEALTH.got = Date.now(); healthSave();
+      if (added && !tool && route.name === 'today') { paintRegion('feel'); }
+      return added;
+    });
+  }
+  function healthClearCloud(tok) {
+    return fsQueryAllIds('health', tok).then(function (ids) {
+      var w = ids.map(function (id) { return wDel('private/state/health/' + id); });
+      var chunks = [];
+      for (var i = 0; i < w.length; i += 400) { chunks.push(w.slice(i, i + 400)); }
+      return chunks.reduce(function (pr, c) { return pr.then(function () { return fsCommit(c, tok); }); }, Promise.resolve());
+    });
+  }
+  function fsQueryAllIds(coll, tok) {
+    var q = { structuredQuery: { from: [{ collectionId: coll }], select: { fields: [{ fieldPath: '__name__' }] } } };
+    return http(fsUrl('/private/state:runQuery'), { method: 'POST', json: q, token: tok }).then(function (rows) {
+      return (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.document; }).map(function (r) { return String(r.document.name).split('/').pop(); });
+    });
+  }
   function fsBatch(paths) {
     return http(fsUrl(':batchGet'), { method: 'POST', json: { documents: paths.map(function (p) { return fsRoot() + '/' + p; }) } }).then(function (rows) {
       return (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.found; }).map(function (r) { return docOut(r.found); });
@@ -2756,7 +2869,12 @@
     if (navigator.onLine === false) { setSync('offline'); return Promise.resolve(false); }
     syncing = true; setSync('busy');
     var gen = syncGen;
-    syncP = getToken().then(function (tok) { return pull(tok, 0, gen); }).then(function () {
+    syncP = getToken().then(function (tok) {
+      return pull(tok, 0, gen).then(function () {
+        /* Apple Health readings at most every two minutes; a failure here never stops the sync */
+        if (Date.now() - HEALTH.got > 120000) { return healthPull(tok).catch(function () { return 0; }); }
+      });
+    }).then(function () {
       meta.at = Date.now(); putMeta(); setSync('idle');
       return true;
     }, function (e) {
@@ -3598,6 +3716,8 @@
     old.diary.concat(old.updates).forEach(function (e) { dropPhoto(e.photo); });
     if (old.ui.draft.photo) { photoDel(old.ui.draft.photo); }
     state = fresh();
+    HEALTH = { at: 0, got: Date.now(), days: {} }; healthSave();
+    if (isOwner()) { getToken().then(healthClearCloud).catch(function () { /* any left over are cleared by the next Clear everything */ }); }
     /* Keep the record of what is on the supporter page, so the next sync knows what to take down */
     state.pub = old.pub; state.stamps = old.stamps;
     T.drafts = {}; T.testDrafts = {}; T.confirm = null;
@@ -3611,6 +3731,8 @@
     if (state.ui.draft.photo) { photoDel(state.ui.draft.photo); }
     syncGen++; wipes++;
     thumbs = {}; pubAt = 0;
+    HEALTH = { at: 0, got: 0, days: {} };
+    try { localStorage.removeItem(HKEY); } catch (e) { /* nothing more to do */ }
     state = fresh();
     lastParts = explode(state);
     T.drafts = {}; T.testDrafts = {}; T.confirm = null;
@@ -4097,6 +4219,9 @@
     'goto-today': function (el) { if (state.ui.focus === today()) { shudder(el); say('Already on today.'); } else { setFocusDay(today()); } },
     'focus': function (el) { setFocusDay(el.dataset.iso); },
     'region': function (el) { openRegion(el.dataset.r); },
+    'weights-all': function () { T.showWeights = !T.showWeights; paintRegion('progress'); focusKey('act=weights-all'); },
+    'entries-all': function () { T.allEntries = !T.allEntries; paintRegion('feel'); focusKey('act=entries-all'); },
+    'health-all': function () { T.healthAll = T.healthAll === state.ui.focus ? null : state.ui.focus; paintRegion('feel'); focusKey('act=health-all'); },
     'ack-chemo': function () { state.plan.chemo.forEach(function (c) { var g = diffDays(P.race, c); if (g >= 0 && g <= 7) { state.plan.ack[c] = true; } }); save(); paintRegion('session'); },
     'pretend-off': function () {
       state.ui.pretend = null; state.ui.focus = null; T.drafts = {}; save();
@@ -4294,7 +4419,9 @@
     },
     'sync-now': function () {
       if (navigator.onLine === false) { setSync('offline'); say(syncLine()); return; }
-      syncNow().then(function () { say(syncLine()); });
+      /* Sync now also fetches the newest comments and cheers, and the newest Apple Health readings */
+      HEALTH.got = 0;
+      syncNow().then(function () { say(syncLine()); if (isOwner()) { loadPublic(true); } });
     },
     'jg-url': function () {
       openField({ title: 'JustGiving page', label: 'Paste the address of your JustGiving page', type: 'url', mode: 'url', value: state.settings.jgUrl, max: 260, help: 'It starts with https://www.justgiving.com/. Leave it empty to use your main page, ' + P.jgPage.replace(/^https:\/\/(www\.)?/, '') + '.', onOk: function (v, el) {
@@ -4630,7 +4757,7 @@
         var all = syncable(state);
         delete all.pub; delete all.stamps;
         all.settings.helpline = state.settings.helpline;
-        var text = JSON.stringify({ app: '26.2 Rounds', version: VERSION, exported: new Date().toISOString(), note: 'Everything Mark has logged. Private: keep this file safe.', data: all, photos: photos }, null, 2);
+        var text = JSON.stringify({ app: '26.2 Rounds', version: VERSION, exported: new Date().toISOString(), note: 'Everything Mark has logged. Private: keep this file safe.', data: all, health: HEALTH.days, photos: photos }, null, 2);
         deliverFile(name, text, function (ok) { expDone(ok, name); }, 'application/json');
       });
     },

@@ -47,7 +47,8 @@ const seedState = (o) => JSON.stringify(Object.assign({ v: 6, settings: { dumbbe
   let s = await st(p);
   ok('1d the weight is saved for today, privately', s.weights[T0] === 89.4 && s.v === 6, s.weights);
   ok('1e the message says it is saved and private', /Weight saved: 89\.4 kg\. Private/.test(await p.textContent('#rg-progress')), await p.textContent('#rg-progress'));
-  ok('1e2 the saved message is on screen and has the focus', await p.evaluate(() => { const m = document.querySelector('#rg-progress [data-msg]'); const r = m.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && (m === document.activeElement || m.contains(document.activeElement)); }));
+  /* The app keeps the focus on the Weight row when the row and the message both fit on screen, else moves it to the message */
+  ok('1e2 the saved message is on screen, and so is the focus (on the message or the Weight row)', await p.evaluate(() => { const m = document.querySelector('#rg-progress [data-msg]'), a = document.activeElement; const r = m.getBoundingClientRect(), q = a.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && (m === a || m.contains(a) || (a.dataset.act === 'wt-log' && q.top >= 0 && q.bottom <= innerHeight)); }));
   ok('1f the row shows the last weight', /Last: 89\.4 kg/.test(await p.textContent('[data-act="wt-log"]')));
   await p.context().close();
 

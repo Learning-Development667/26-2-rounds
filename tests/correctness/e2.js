@@ -18,7 +18,7 @@ async function run(b, point, act) {
   const q = await H.device(b, { auth: a2.json }); await H.waitSync(q);
   let hit, held = false; const seen = new Promise((res) => { hit = res; });
   await p.route('**/127.0.0.1:8080/**', async (r) => { if (!held && POINTS[point](r.request())) { held = true; hit(); await H.sleep(2500); } r.continue(); });
-  await p.click('#rg-feel [data-act="region"]').catch(() => {});
+  await p.evaluate(() => document.querySelector('#rg-feel').scrollIntoView());
   await p.click('[data-act="entry-share"]');
   await p.evaluate(() => { location.hash = '#/settings'; });
   await seen;
