@@ -8,7 +8,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.0.0';
+  var VERSION = '1.0.1';
   var P = window.PLAN;
   var KEY = 'rounds262';
   var SCHEMA = 6;

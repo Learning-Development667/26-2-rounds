@@ -1,0 +1,46 @@
+const { chromium } = require('playwright');
+const out = process.argv[2];
+(async () => {
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true });
+  const p = await ctx.newPage();
+  const errs = [];
+  p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+  p.on('pageerror', e => errs.push('PAGEERROR ' + e.message));
+  await p.goto('http://localhost:8262/index.html');
+  await p.waitForTimeout(1500);
+  await p.screenshot({ path: out + '/01-today.png', fullPage: true });
+  // pretend Mon 21 Dec with dumbbells and a saved test
+  await p.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('rounds262') || 'null') || {};
+    localStorage.setItem('rounds262', JSON.stringify({ v: 1, settings: { dumbbells: [4, 6, 8, 10, 12, 15], hasChair: false }, tests: { start: { date: '2026-12-14', saved: true, style: 'full', breath: {}, notes: '', bench10: 12, shoulder10: 9, row10: 14, curl10: 8, tri10: 6, armL: 31.5, armR: 32 } }, ui: { pretend: '2026-12-21' } }));
+  });
+  await p.reload(); await p.waitForTimeout(1500);
+  await p.screenshot({ path: out + '/02-mon21.png', fullPage: true });
+  await p.click('text=Start session'); await p.waitForTimeout(600);
+  await p.screenshot({ path: out + '/03-session.png', fullPage: true });
+  await p.click('[data-act="reps"][data-i="0"]'); await p.waitForTimeout(400);
+  await p.screenshot({ path: out + '/04-keypad.png' });
+  await p.click('[data-k="del"]'); await p.waitForTimeout(200);
+  await p.screenshot({ path: out + '/05-keypad-cue.png' });
+  await p.click('[data-k="1"]'); await p.click('[data-k="2"]'); await p.click('[data-act="tool-ok"]'); await p.waitForTimeout(400);
+  await p.click('[data-act="tick"][data-i="0"]'); await p.click('[data-act="tick"][data-i="1"]'); await p.click('[data-act="tick"][data-i="2"]');
+  await p.click('[data-act="effort"]'); await p.waitForTimeout(300);
+  await p.screenshot({ path: out + '/06-scale.png' });
+  await p.click('[data-act="scale"][data-v="7"]'); await p.click('[data-act="tool-ok"]'); await p.waitForTimeout(400);
+  await p.screenshot({ path: out + '/07-session-after.png', fullPage: true });
+  await p.click('[data-act="finish"]'); await p.waitForTimeout(900);
+  await p.screenshot({ path: out + '/08-saved.png', fullPage: true });
+  await p.click('[data-act="view"][data-v="history"]'); await p.waitForTimeout(400);
+  await p.click('[data-act="region"][data-r="feel"]'); await p.waitForTimeout(500);
+  await p.screenshot({ path: out + '/09-history-feel.png', fullPage: true });
+  await p.click('[data-act="region"][data-r="progress"]'); await p.waitForTimeout(1200);
+  await p.screenshot({ path: out + '/10-progress.png', fullPage: true });
+  await p.goto('http://localhost:8262/index.html#/test/start'); await p.waitForTimeout(700);
+  await p.screenshot({ path: out + '/11-test.png', fullPage: true });
+  await p.goto('http://localhost:8262/index.html#/settings'); await p.waitForTimeout(700);
+  await p.screenshot({ path: out + '/12-settings.png', fullPage: true });
+  console.log('ERRORS', JSON.stringify(errs, null, 1));
+  console.log(await p.evaluate(() => localStorage.getItem('rounds262').slice(0, 900)));
+  await b.close();
+})();

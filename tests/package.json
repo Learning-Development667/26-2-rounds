@@ -1,0 +1,16 @@
+{
+  "name": "26-2-rounds-tests",
+  "private": true,
+  "description": "Test suites for 26.2 Rounds. See README.md.",
+  "scripts": {
+    "serve": "sh kit/serve.sh",
+    "stop": "sh kit/stop.sh",
+    "test": "node run-all.js",
+    "test:quick": "node run-all.js --quick"
+  },
+  "devDependencies": {
+    "axe-core": "^4.14.1",
+    "chart.js": "4.6.3",
+    "firebase-tools": "^13.35.1"
+  }
+}

@@ -33,3 +33,7 @@ window.ROUNDS_CONFIG = {
 ```
 
 Without this file the app works on the device only, and nothing is sent anywhere.
+
+## Tests
+
+Every check the app has passed is kept in `tests/`. See `tests/README.md` for what they cover and how to run them. The chemo and away dates in the tests are made up.
