@@ -41,8 +41,10 @@ function ok(name, cond, extra) { n++; if (!cond) { fails++; console.log('FAIL', 
   ok('H1 /ping answers without a key', r.status === 200 && r.data.ok === true);
   r = await call('POST', '/health', S.day(D1), null);
   ok('H2 no key: 401 and nothing saved', r.status === 401 && !(await get('private/state/health/' + D1)), r);
+  ok('H2b no key: the answer says no header arrived', /No X-Rounds-Key header/.test(r.data.reason || ''), r.data);
   r = await call('POST', '/health', S.day(D1), 'wrong-key-wrong-key-wrong');
   ok('H3 wrong key: 401', r.status === 401);
+  ok('H3b wrong key: the answer gives the length sent and nothing of the real key', /25 characters long/.test(r.data.reason || '') && !r.data.reason.includes(KEY) && !r.data.reason.includes(String(KEY.length)), r.data);
   r = await bridge.fetch(new Request('https://bridge.test/health', { method: 'POST', headers: { 'X-Rounds-Key': 'short' }, body: '{}' }), Object.assign({}, ENV, { HEALTH_KEY: 'short' }));
   ok('H4 a key under 16 characters is never accepted', r.status === 401);
   r = await bridge.fetch(new Request('https://bridge.test/last', { headers: { 'X-Rounds-Key': '  ' + KEY + ' ' } }), Object.assign({}, ENV, { HEALTH_KEY: KEY + '\n' }));

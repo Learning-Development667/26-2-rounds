@@ -22,7 +22,7 @@ export default {
     try {
       if (url.pathname === '/ping') { return json({ ok: true, name: '26.2 Rounds health bridge' }); }
       if (url.pathname === '/health' && request.method === 'POST') {
-        if (!(await keyOk(request, env))) { return json({ error: 'key' }, 401); }
+        if (!(await keyOk(request, env))) { return json(keyProblem(request), 401); }
         const len = Number(request.headers.get('content-length') || 0);
         if (len > MAX_BODY) { return json({ error: 'too-big' }, 413); }
         const text = await request.text();
@@ -32,7 +32,7 @@ export default {
         return json(await ingest(await firestore(env), body));
       }
       if (url.pathname === '/last' && request.method === 'GET') {
-        if (!(await keyOk(request, env))) { return json({ error: 'key' }, 401); }
+        if (!(await keyOk(request, env))) { return json(keyProblem(request), 401); }
         const fs = await firestore(env);
         const d = await fs.get('private/bridge');
         return json(d ? { at: num(d.at), result: d.result ? JSON.parse(d.result) : null } : { at: null });
@@ -57,6 +57,12 @@ async function keyOk(request, env) {
   let diff = 0;
   for (let i = 0; i < a.length; i++) { diff |= a[i] ^ b[i]; }
   return diff === 0;
+}
+/* Says why a send was turned away, without giving away anything about the real key */
+function keyProblem(request) {
+  const got = String(request.headers.get('x-rounds-key') || '').trim();
+  if (!got) { return { error: 'key', reason: 'No X-Rounds-Key header arrived. Check the header name, and that the Value box holds the password.' }; }
+  return { error: 'key', reason: 'An X-Rounds-Key header arrived, ' + got.length + ' characters long, but it does not match the key the bridge holds.' };
 }
 async function sha256(s) { return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))); }
 
