@@ -45,6 +45,8 @@ function ok(name, cond, extra) { n++; if (!cond) { fails++; console.log('FAIL', 
   ok('H3 wrong key: 401', r.status === 401);
   r = await bridge.fetch(new Request('https://bridge.test/health', { method: 'POST', headers: { 'X-Rounds-Key': 'short' }, body: '{}' }), Object.assign({}, ENV, { HEALTH_KEY: 'short' }));
   ok('H4 a key under 16 characters is never accepted', r.status === 401);
+  r = await bridge.fetch(new Request('https://bridge.test/last', { headers: { 'X-Rounds-Key': '  ' + KEY + ' ' } }), Object.assign({}, ENV, { HEALTH_KEY: KEY + '\n' }));
+  ok('H4b spaces or a line break around a pasted key are ignored', r.status === 200, r.status);
   r = await call('POST', '/health', 'not json at all');
   ok('H5 not JSON: 400', r.status === 400 && r.data.error === 'not-json');
   r = await call('GET', '/nowhere', undefined);

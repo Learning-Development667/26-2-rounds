@@ -49,8 +49,9 @@ function num(v) { return v == null ? null : Number(v); }
 
 /* The key is compared by its SHA-256, so the comparison takes the same time whatever was sent */
 async function keyOk(request, env) {
-  const want = env.HEALTH_KEY || '';
-  const got = request.headers.get('x-rounds-key') || '';
+  /* Spaces or a line break picked up when copying and pasting the key are ignored */
+  const want = String(env.HEALTH_KEY || '').trim();
+  const got = String(request.headers.get('x-rounds-key') || '').trim();
   if (want.length < 16 || !got) { return false; }
   const [a, b] = await Promise.all([sha256(want), sha256(got)]);
   let diff = 0;
