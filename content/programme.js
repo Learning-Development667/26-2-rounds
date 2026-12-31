@@ -127,6 +127,8 @@ var PROGRAMME = (function () {
     intro: 'A gentle starting point, not a maximum. Stop any part early if you need to. Nothing is to the limit.',
     fields: [
       { id: 'restHr', label: 'Resting heart rate this morning', unit: 'bpm', how: 'From your watch, before getting up if you can.' },
+      { id: 'bicepL', label: 'Left biceps', unit: 'cm', how: 'Before you start, as muscles swell when they work. Arm bent and tensed, tape round the widest part, snug but not tight. Shelley can hold the tape. Do it the same way every time.' },
+      { id: 'bicepR', label: 'Right biceps', unit: 'cm' },
       { id: 'bag1', label: 'Punch bag round 1', unit: 'punches', group: 'Punch bag: 3 rounds of 2 minutes at talking pace, 1 minute rest between', how: 'Gloves and wraps on. Steady, controlled punches at the centre of the bag.' },
       { id: 'bag2', label: 'Punch bag round 2', unit: 'punches' },
       { id: 'bag3', label: 'Punch bag round 3', unit: 'punches' },
@@ -173,7 +175,7 @@ var PROGRAMME = (function () {
         { h: 'Warm-up', note: 'About 6 minutes', items: warmUp },
         { h: 'Main part', note: 'Gloves and wraps on', main: true, items: [
           { id: 'bagRounds', name: 'Punch bag rounds', unit: 'rounds', target: L.rounds, dose: L.rounds + ' x ' + L.mins + ' minutes',
-            how: 'Steady, controlled punches at the centre of the bag, at talking pace. Note the counter at the end of each round.' }
+            how: 'Steady, controlled punches at the centre of the bag, at talking pace. Use the round timer, and tap for each punch or note the counter on the bag.' }
         ] },
         { h: 'Cool-down', note: '3 minutes', items: coolDown },
         { h: 'Stretches', note: 'About 5 minutes. Gentle, no bouncing.', items: stretches('bag') }

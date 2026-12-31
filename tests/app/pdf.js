@@ -3,7 +3,7 @@ const fs = require('fs'), crypto = require('crypto');
 const K = require('../kit/paths.js');
 const { chromium, BARE, ok, end, phone, madeUpHealth } = require('./h.js');
 const log = {}, put = (e) => { e.t = Date.parse(e.iso); log[e.iso + '|' + e.sid] = e; };
-put({ iso: '2027-01-04', sid: 'test', st: 'done', min: 41, test: { restHr: 173, bag1: 70, bag2: 72, bag3: 68, bagHr: 187, breath: 9, recHr: 166, pressUps: 6, pressUpKind: 'Knees', nextDay: 2 }, note: 'secretone' });
+put({ iso: '2027-01-04', sid: 'test', st: 'done', min: 41, test: { restHr: 173, bicepL: 34.7, bicepR: 35.9, bag1: 70, bag2: 72, bag3: 68, bagHr: 187, breath: 9, recHr: 166, pressUps: 6, pressUpKind: 'Knees', nextDay: 2 }, note: 'secretone' });
 put({ iso: '2027-01-08', sid: 'strengthB', st: 'done', min: 26, lv: 1, by: 'coach', feel: 'hard', br: 8, note: 'secrettwo', roundsDone: 2, ex: { oneArmRow: { v: 8, kg: 5 }, deadBug: { v: 6 } } });
 put({ iso: '2027-01-09', sid: 'bag', st: 'skipped', note: 'secretthree' });
 put({ iso: '2027-01-11', sid: 'strengthA', st: 'done', min: 27, lv: 1, br: 7, note: 'secretfour' });
@@ -33,7 +33,7 @@ const words = (pdf) => [...pdf.matchAll(/\((.*?)\) Tj/g)].map((m) => m[1].replac
   const one = await make(), t1 = words(one.pdf);
   ok('W8 week 1 stops at week 1', /week 1 of 15/.test(t1) && /\n67\nminutes/.test(t1) && !/Week 2/.test(t1) && !/Longest walk/.test(t1), t1);
   const all = t1 + '\n' + t2;
-  ok('W9 nothing private: vitals, breathlessness, notes, how it felt or who logged it', !/secret|173|187|166|bpm|heart|oxygen|breath|sleep|hard|easy|coach|shelley|light day/i.test(all), all.match(/secret|173|187|166|bpm|heart|oxygen|breath|sleep|hard|easy|coach|shelley|light day/ig));
+  ok('W9 nothing private: vitals, breathlessness, notes, how it felt or who logged it', !/secret|34\.7|35\.9|biceps|173|187|166|bpm|heart|oxygen|breath|sleep|hard|easy|coach|shelley|light day/i.test(all), all.match(/secret|173|187|166|bpm|heart|oxygen|breath|sleep|hard|easy|coach|shelley|light day/ig));
   ok('W10 nor a missed session, a rest day or how many were planned', !/rest day|skipped|missed|not today|Punch bag\n/i.test(t1) && !/\d of 4/.test(all), t1);
   for (const [n, f] of [['1', one.pdf], ['2', two.pdf]]) {
     ok('W11 file ' + n + ' has no shadows, fades or see-through parts', !/SMask|ExtGState|\/ca |\/CA |Shading|\/Pattern|\/Group|\/Mask/.test(f));

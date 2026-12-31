@@ -9,7 +9,7 @@ const K = require('./kit/paths.js');
 const OWNER = 'tNfOFI7l7ERnOxdK9Cs3KFWMOCOf';
 /* [file, extra arguments, 'slow', what the output must contain, what it must not]. Most suites print PASS or ok
    lines and FAIL on a failure; the rest print what they saw, so those carry their own check here. */
-const SUITES = [['app/plan'], ['app/screens'], ['app/pdf'], ['app/sync'], ['rules/rules'], ['bridge/bridge-test']];
+const SUITES = [['app/plan'], ['app/screens'], ['app/pdf'], ['app/timer'], ['app/sync'], ['rules/rules'], ['bridge/bridge-test']];
 const args = process.argv.slice(2), quick = args.includes('--quick'), only = args.filter((a) => !a.startsWith('--'));
 const logs = K.work('logs/');
 /* Most suites expect the rules with the test owner in them; the sync suites swap in their own user and put it back */

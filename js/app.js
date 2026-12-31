@@ -4,7 +4,7 @@
    The plan comes from content/programme.js. Nothing here interprets health data. */
 (function () {
   'use strict';
-  var VERSION = '2.2.3';
+  var VERSION = '2.3.0';
   var P = window.PROGRAMME;
   var KEY = 'rounds262';
   var DKEY = KEY + '.v2', AUTHKEY = KEY + '.auth', SIGNKEY = KEY + '.signin';
@@ -264,7 +264,7 @@
     });
     return tokenWait;
   }
-  function wipe() { D = blank(); save(); HEALTH = { at: 0, got: 0, days: {} }; healthSave(); drafts = {}; lsSet(DRKEY, null); }
+  function wipe() { if (run) { runStop(); } D = blank(); save(); HEALTH = { at: 0, got: 0, days: {} }; healthSave(); drafts = {}; lsSet(DRKEY, null); }
   function signOut() {
     if (isCoach()) { wipe(); }   /* Mark's training does not stay on someone else's phone */
     auth = null; keepAuth(); syncState = 'idle';
@@ -435,6 +435,8 @@
     var i = ev.target, f = i.form;
     if (!main.contains(i)) { return; }
     if (i.id === 'sum-m') { emojiHint(i); }
+    if (i.id === 'run-auto') { lsSet(AUTOKEY, i.checked ? 1 : null); return; }
+    if (i.id === 'run-c') { if (run) { var pc = Math.round(+i.value); run.c[run.i] = i.value === '' || !(pc >= 0) ? null : Math.min(2000, pc); keepRun(); } return; }
     if (i.matches('textarea[data-note]')) { typing = true; clearTimeout(noteTimer); noteTimer = setTimeout(function () { saveNote(i); }, 700); return; }
     if (i.type !== 'radio' && i.tagName !== 'SELECT') { typing = true; }
     if (f && (f.dataset.form === 'test' || f.dataset.form === 'adjust' || f.dataset.form === 'summary')) {
@@ -534,6 +536,7 @@
       '<div class="daytitle"><h2 tabindex="-1" id="page-h">' + (iso === t ? 'Today' : esc(longDate(iso))) + '</h2><p class="sub">' + (iso === t ? esc(longDate(iso)) + ' · ' : '') + weekLine(iso) + '</p></div>' +
       '<a class="btn icon-only" href="#/day/' + addDays(iso, 1) + '" aria-label="Next day, ' + esc(longDate(addDays(iso, 1))) + '">' + icon('right') + '</a></div>';
     h += nav + (isCoach() ? '<p class="coach">' + COACH + '</p>' : '') + noteHtml();
+    h += runHtml(iso);
     if (iso !== t) { h += '<p class="back-today"><a href="#/today">Back to today</a></p>'; }
     if (iso === t && dow(t) === 6 && !readOnly() && summaryWeeks().indexOf(weekNo(t)) >= 0) { h += '<p class="back-today"><a href="#/progress">Share this week\'s summary</a></p>'; }
     if (p.kind === 'before') {
@@ -576,6 +579,103 @@
     h += swapHtml(iso, sid, p) + otherDone(iso, sid);
     return h;
   }
+  /* ---------------- The round timer ----------------
+     Rounds, rests and a tap counter for the punch bag. Times are worked out from the clock, so a locked phone or a
+     reload never loses its place. A rest is never cut short, and unless Mark asks for it the next round waits for a tap.
+     At the end the numbers go into the ordinary form to be checked and saved. Nothing is logged by the timer itself.
+     run: { iso, sid, n rounds, len and rest in ms, i round now (from 0), done, ph ready | round | rest | wait, end, left when paused, c punches } */
+  var RUNKEY = KEY + '.run', AUTOKEY = KEY + '.auto', run = null, runClock = null, beepAt = null, sound = null, awake = null, tapAt = 0;
+  function runSpec(sid, s) { return sid === 'test' ? { n: 3, mins: 2 } : sid === 'bag' ? { n: s.rounds, mins: s.roundMins } : null; }
+  function keepRun() { lsSet(RUNKEY, run); }
+  function clock(ms) { var x = Math.max(0, Math.ceil(ms / 1000)); return Math.floor(x / 60) + ':' + pad(x % 60); }
+  function beep(times, hz, long) {
+    if (!sound) { return; }
+    try {
+      if (sound.state !== 'running') { sound.resume(); }
+      for (var i = 0; i < times; i++) {
+        var o = sound.createOscillator(), g = sound.createGain(), at = sound.currentTime + i * .28, d = long ? .8 : .16;
+        o.frequency.value = hz; g.gain.setValueAtTime(.5, at); g.gain.setTargetAtTime(0, at + d, .03);
+        o.connect(g); g.connect(sound.destination); o.start(at); o.stop(at + d + .2);
+      }
+    } catch (e) { /* the timer works without sound */ }
+  }
+  function openSound() { var C = window.AudioContext || window.webkitAudioContext; try { if (!sound && C) { sound = new C(); } if (sound) { sound.resume(); } } catch (e) { sound = null; } }
+  function stayAwake() {
+    if (awake || !navigator.wakeLock) { return; }
+    navigator.wakeLock.request('screen').then(function (l) { awake = l; l.addEventListener('release', function () { awake = null; }); if (!run) { l.release(); } }).catch(function () { /* the screen may dim */ });
+  }
+  function runGo() { clearInterval(runClock); runClock = setInterval(runTick, 200); stayAwake(); }
+  function runPaint(words) { keepRun(); var r = route(); if (words) { say(words); } if (r.name === 'today' && r.iso === run.iso) { render(true); } }
+  function runPhase(ph, end) { run.ph = ph; run.end = end; run.left = null; beepAt = null; }
+  function runTick() {
+    if (!run || run.left != null) { return; }
+    var now = Date.now(), left = run.end - now, last = run.i === run.n - 1, sec = Math.ceil(left / 1000), el = document.getElementById('run-t');
+    if (run.ph === 'wait') { if (el) { el.textContent = clock(run.rest + now - run.end); } return; }
+    if (el) { el.textContent = clock(left); }
+    if (left > 0) {
+      if (sec !== beepAt) { beepAt = sec; if (run.ph === 'round' ? sec === 10 : sec <= 3 && !(run.ph === 'rest' && last)) { beep(run.ph === 'round' ? 2 : 1, 660); } }
+      return;
+    }
+    if (run.ph === 'ready') { runPhase('round', run.end + run.len); beep(1, 880, true); runPaint('Round ' + (run.i + 1) + ' of ' + run.n + '. Go.'); return; }
+    if (run.ph === 'round') {
+      run.done = run.i + 1; beep(3, 520);
+      if (last && run.sid !== 'test') { runEnd(); return; }
+      runPhase('rest', run.end + run.rest); runPaint('Round ' + run.done + ' done. ' + (last ? 'Sit still for 1 minute.' : 'Rest.')); return;
+    }
+    if (last) { runEnd(); return; }
+    /* Only carries on by itself if someone is there: not after the phone has been asleep */
+    if (lsGet(AUTOKEY) === 1 && left > -3000) { run.i++; runPhase('round', run.end + run.len); beep(1, 880, true); runPaint('Round ' + (run.i + 1) + ' of ' + run.n + '. Go.'); return; }
+    run.ph = 'wait'; beep(1, 880, true); runPaint('Rest done. Start round ' + (run.i + 2) + ' when you are ready.');
+  }
+  function runStop() { run = null; lsSet(RUNKEY, null); clearInterval(runClock); if (awake) { awake.release(); awake = null; } }
+  /* Put the numbers in the form, ready to check */
+  function runEnd() {
+    var r = run, test = r.sid === 'test', k = test ? 'test|' + r.iso + '|' : 'adjust|' + r.iso + '|' + r.sid, d = drafts[k] = test ? drafts[k] || {} : {}, i, part = r.ph === 'round' && r.done <= r.i;
+    runStop();
+    if (!r.done) { delete drafts[k]; note = { t: 'Stopped before the end of round 1, so there is nothing to log.', k: 'ok' }; say(note.t); render(true); return; }
+    for (i = 0; i < r.done; i++) { if (test) { if (r.c[i] != null) { d['bag' + (i + 1)] = String(r.c[i]); } } else { d['r-' + i] = r.c[i] == null ? '' : String(r.c[i]); } }
+    if (!test) { d.rounds = String(r.done); d.min = String(Math.max(1, planned(r.iso, r.sid).minutes - Math.round((r.n - r.done) * (r.len + r.rest) / 60000))); ui.adjust[r.iso + '|' + r.sid] = true; }
+    lsSet(DRKEY, drafts);
+    note = { t: plural(r.done, 'round') + ' done.' + (part ? ' Round ' + (r.i + 1) + ' wasn\'t finished, so it isn\'t counted.' : '') + (test ? ' Check the punches below, add your heart rates, then save when you\'ve finished the test.' : ' Check the punches below, then tap Save. Don\'t skip the cool-down.'), k: 'ok' };
+    say(note.t); render(true);
+    var at = main.querySelector(test ? '#t-bag1' : 'form[data-form="adjust"]');
+    if (at) { at.scrollIntoView({ block: 'center' }); }
+  }
+  function runStart(iso, sid) {
+    return '<div class="run-start"><button class="btn primary" type="button" data-act="run-start" data-iso="' + iso + '" data-sid="' + sid + '">Start the round timer</button>' +
+      '<label class="choice"><input type="checkbox" id="run-auto"' + (lsGet(AUTOKEY) === 1 ? ' checked' : '') + '> Start each round by itself after the rest, for when I\'m on my own with gloves on</label></div>';
+  }
+  function runHtml(iso) {
+    if (!run || run.iso !== iso) { return ''; }
+    var r = run, last = r.i === r.n - 1, on = r.ph === 'round', off = r.left != null, now = Date.now(), btn = function (act, t, c) { return '<button class="btn ' + (c || 'quiet') + '" data-act="' + act + '">' + t + '</button>'; };
+    var t = r.ph === 'wait' ? r.rest + now - r.end : off ? r.left : r.end - now;
+    var h = '<section class="card run ' + (on ? 'on' : 'off') + '" aria-label="Round timer"><h3>' + (r.ph === 'ready' ? 'Get ready for round ' + (r.i + 1) + ' of ' + r.n : on ? 'Round ' + (r.i + 1) + ' of ' + r.n : last ? 'Sit still for 1 minute' : r.ph === 'wait' ? 'Rest done' : 'Rest') + (off ? ', paused' : '') + '</h3>' +
+      '<p class="run-t" id="run-t" role="timer">' + clock(t) + '</p>';
+    if (on) {
+      h += '<p>Easy pace. You should be able to talk in full sentences.</p>' + (off ? '' : '<button class="punch" type="button" data-act="punch" id="run-p"><span id="run-n">' + (r.c[r.i] || 0) + '</span><span>Tap for each punch</span></button>');
+    } else if (r.ph !== 'ready') {
+      h += '<p><strong>' + (last ? 'Note your heart rate now, and again when the minute is up.' : 'Can you talk in full sentences? If not, keep resting, or finish early.') + '</strong></p>' +
+        '<div class="field"><label for="run-c">Punches in round ' + (r.i + 1) + ' (from the taps or the counter on the bag)</label><input id="run-c" type="number" inputmode="numeric" min="0" max="2000" value="' + (r.c[r.i] == null ? '' : r.c[r.i]) + '"></div>';
+    }
+    h += '<div class="row">' + (r.ph === 'wait' ? btn('run-next', 'Start round ' + (r.i + 2), 'primary') : '') +
+      (on && !off ? btn('run-undo', 'Take one off') : '') +
+      (r.ph === 'wait' ? '' : off ? btn('run-pause', 'Carry on', 'primary') : btn('run-pause', 'Pause')) +
+      (r.ph === 'rest' && !last && !off ? btn('run-more', 'Rest 30 seconds longer') : '') +
+      (!on || off ? btn('run-stop', last && r.done === r.n ? 'Skip to my results' : 'Finish early') : '') + '</div></section>';
+    return h;
+  }
+  function punch() {
+    if (!run || run.ph !== 'round' || run.left != null) { return; }
+    run.c[run.i] = (run.c[run.i] || 0) + 1; keepRun();
+    var n = document.getElementById('run-n'); if (n) { n.textContent = run.c[run.i]; }
+  }
+  /* Counts as the finger lands, so quick taps are never missed */
+  document.addEventListener('pointerdown', function (ev) { if (ev.target.closest && ev.target.closest('.punch')) { tapAt = Date.now(); punch(); } });
+  (function () {
+    var r = lsGet(RUNKEY);
+    if (r && r.iso === today() && Array.isArray(r.c) && typeof r.end === 'number' && Date.now() - r.end < 1800000) { run = r; runGo(); }
+  })();
+
   /* What's been logged, and the buttons to log it */
   function statusHtml(iso, sid, s, e) {
     var ro = readOnly(), h = '';
@@ -595,14 +695,17 @@
       h += feelHtml(iso, sid, e) + suggestHtml(trackOf(sid));
       h += ui.confirmDel === iso + '|' + sid ?
         '<div class="row"><button class="btn danger" data-act="delete" data-iso="' + iso + '" data-sid="' + sid + '">Yes, remove this log</button><button class="btn quiet" data-act="keep">Keep it</button></div>' :
-        '<div class="row"><button class="btn quiet slim" data-act="adjust" data-iso="' + iso + '" data-sid="' + sid + '">Change what I did</button><button class="btn quiet slim" data-act="ask-delete" data-iso="' + iso + '" data-sid="' + sid + '">Remove log</button></div>';
+        '<div class="row"><button class="btn quiet slim" data-act="adjust" data-iso="' + iso + '" data-sid="' + sid + '">' + (sid === 'bag' ? 'Add or change punches' : 'Change what I did') + '</button><button class="btn quiet slim" data-act="ask-delete" data-iso="' + iso + '" data-sid="' + sid + '">Remove log</button></div>';
       if (ui.adjust[iso + '|' + sid]) { h += adjustForm(iso, sid, s, e); }
       return h;
     }
     if (ro) { return h + '<p class="meta">Not logged yet.</p>'; }
     if (iso > today()) { return h + '<p class="meta">Coming up. You can log it on the day.</p>'; }
-    h += '<div class="row big"><button class="btn primary" data-act="done" data-iso="' + iso + '" data-sid="' + sid + '">' + icon('tick') + ' Done as planned</button></div>' +
-      '<div class="row"><button class="btn quiet slim" data-act="adjust" data-iso="' + iso + '" data-sid="' + sid + '">I did something different</button><button class="btn quiet slim" data-act="skip" data-iso="' + iso + '" data-sid="' + sid + '">Not today</button></div>';
+    var bag = sid === 'bag', timing = run && run.iso === iso && run.sid === sid;
+    if (timing) { return h + '<p class="meta">The round timer is running, at the top.</p>'; }
+    if (bag && iso === today() && !ui.adjust[iso + '|' + sid]) { h += runStart(iso, sid); }
+    h += '<div class="row big"><button class="btn ' + (bag && iso === today() ? 'quiet' : 'primary') + '" data-act="done" data-iso="' + iso + '" data-sid="' + sid + '">' + icon('tick') + ' Done as planned</button></div>' +
+      '<div class="row"><button class="btn quiet slim" data-act="adjust" data-iso="' + iso + '" data-sid="' + sid + '">' + (bag ? 'Add punches' : 'I did something different') + '</button><button class="btn quiet slim" data-act="skip" data-iso="' + iso + '" data-sid="' + sid + '">Not today</button></div>';
     if (ui.adjust[iso + '|' + sid]) { h += adjustForm(iso, sid, s, null); }
     return h;
   }
@@ -663,7 +766,7 @@
   function testForm(iso, e) {
     var ro = readOnly() || iso > today(), x = e && e.test || {}, h = '<form novalidate class="testform" data-form="test" data-iso="' + iso + '">', group = '';
     P.test.fields.forEach(function (f) {
-      if (f.group && f.group !== group) { group = f.group; h += '<h4>' + esc(f.group) + '</h4>'; }
+      if (f.group && f.group !== group) { group = f.group; h += '<h4>' + esc(f.group) + '</h4>' + (!ro && iso === today() && !run ? runStart(iso, 'test') : ''); }
       var id = 't-' + f.id, val = x[f.id] == null ? '' : x[f.id];
       if (f.choices) {
         h += '<fieldset class="field"><legend>' + esc(f.label) + '</legend><div class="row">' + f.choices.map(function (c) {
@@ -1067,6 +1170,25 @@
     approve: function (b) { accessChange(b.dataset.uid, 'approve'); },
     decline: function (b) { accessChange(b.dataset.uid, 'decline'); },
     revoke: function (b) { accessChange(b.dataset.uid, 'revoke'); },
+    'run-start': function (b) {
+      var sid = b.dataset.sid, x = runSpec(sid, planned(b.dataset.iso, sid));
+      if (!x) { return; }
+      openSound();
+      run = { iso: b.dataset.iso, sid: sid, n: x.n, len: x.mins * 60000, rest: 60000, i: 0, done: 0, ph: 'ready', end: Date.now() + 10000, left: null, c: [] };
+      beepAt = null; runGo(); runPaint('Get ready. Round 1 starts in 10 seconds.');
+      var c = main.querySelector('.run'); if (c) { c.scrollIntoView({ block: 'start' }); window.scrollBy(0, -80); }
+    },
+    'run-next': function () { if (!run || run.ph !== 'wait') { return; } openSound(); run.i++; runPhase('ready', Date.now() + 5000); runPaint('Get ready for round ' + (run.i + 1) + '.'); },
+    'run-pause': function () {
+      if (!run) { return; }
+      openSound();
+      if (run.left != null) { run.end = Date.now() + run.left; run.left = null; runPaint('Carrying on.'); } else { run.left = Math.max(0, run.end - Date.now()); runPaint('Paused.'); }
+    },
+    'run-more': function () { if (run && run.ph === 'rest') { run.end += 30000; beepAt = null; runPaint('30 seconds added.'); } },
+    'run-undo': function () { if (run && run.c[run.i]) { run.c[run.i]--; keepRun(); var n = document.getElementById('run-n'); if (n) { n.textContent = run.c[run.i]; } } },
+    'run-stop': function () { if (run) { runEnd(); } },
+    /* A tap has already been counted on the way down. This is for keyboards and switches. */
+    punch: function () { if (Date.now() - tapAt > 700) { punch(); } },
     connect: function () { say('Trying again.'); loadConfig(); },
     'sum-save': function (b) { makeSummary(b.form, false); },
     export: function () {
@@ -1254,7 +1376,7 @@
   useConfig(lsGet(CFGKEY));
   loadConfig();
   window.addEventListener('online', loadConfig);
-  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { loadConfig(); } });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { loadConfig(); if (run) { stayAwake(); runTick(); } } });
   if ('serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(function () { /* the app works without it */ }); }
   setInterval(function () { document.getElementById('count').textContent = countText(); }, 600000);
   window.ROUNDS_APP = { version: VERSION, merge: merge, clean: clean, dayPlan: dayPlan };

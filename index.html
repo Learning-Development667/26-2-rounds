@@ -190,6 +190,23 @@ form .row { margin-top: 12px; }
 .mini h4 { font-size: 1rem; }
 @media (min-width: 37.5em) { .vts { grid-template-columns: repeat(3, 1fr); } }
 form > .btn { margin-top: 12px; }
+/* Round timer */
+.run { text-align: center; border-width: 2px; }
+.run.on { background: var(--purple); color: #fff; border-color: var(--purple); }
+.run.on h3 { color: #fff; }
+.run.off { background: var(--done-fill); border-color: var(--done); }
+.run-t { font-size: clamp(4rem, 22vw, 7rem); line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.run.on .btn.primary { background: #fff; color: var(--purple); border-color: #fff; }
+.run.on .btn.quiet { background: transparent; color: #fff; border-color: #fff; }
+.run .field { text-align: left; }
+.run .row { justify-content: center; }
+.punch { width: 100%; min-height: 190px; margin: 12px 0; border: 3px solid #fff; border-radius: 20px; background: var(--pcuk); color: #fff; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.punch span:first-child { font-size: 3.6rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.punch:active { background: var(--deep); }
+.run-start { display: grid; gap: 4px; margin: 10px 0; align-items: start; justify-items: start; }
+.run-start .btn { min-height: 56px; }
+.run-start .choice { text-align: left; padding: 6px 0; }
+.run-start .choice input { width: 26px; height: 26px; min-height: 0; flex: none; margin: 0; }
 .tablewrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 8px; border-top: 1px solid var(--line); vertical-align: top; }
@@ -234,9 +251,9 @@ main { padding-bottom: 16px; }
 </nav>
 <div id="live" class="vh" role="status" aria-live="polite"></div>
 <noscript><p style="padding:24px">26.2 Rounds needs JavaScript switched on to work.</p></noscript>
-<script src="content/programme.js?v=2.2.3"></script>
-<script src="js/charts.js?v=2.2.3"></script>
-<script src="js/report.js?v=2.2.3"></script>
-<script src="js/app.js?v=2.2.3"></script>
+<script src="content/programme.js?v=2.3.0"></script>
+<script src="js/charts.js?v=2.3.0"></script>
+<script src="js/report.js?v=2.3.0"></script>
+<script src="js/app.js?v=2.3.0"></script>
 </body>
 </html>

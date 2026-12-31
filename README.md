@@ -18,6 +18,10 @@ Version 2 is a rebuild: one training plan, one person training, and his coach. T
 
 Punch bag, walks and the two strength sessions each have ten levels. The app may suggest a change, but only a tap on Up the effort or Ease off makes one. Punch bag and walks go up one level a week at most.
 
+## Punch bag timer
+
+Times the rounds and rests and counts taps. A rest can't be cut short, and the next round waits for a tap unless Mark ticks the box to carry on by itself. The numbers go into the ordinary form to be checked and saved.
+
 ## Apple Health
 
 Health Auto Export on Mark's iPhone sends his readings to a small Cloudflare Worker in `bridge/`, which saves them in his private Firebase space. The app shows them as recorded and never interprets them. See `bridge/README.md`.

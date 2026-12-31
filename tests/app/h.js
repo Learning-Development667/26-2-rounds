@@ -8,7 +8,8 @@ async function phone(b, o) {
   o = o || {};
   const ctx = await b.newContext({ viewport: { width: o.w || 420, height: o.h || 900 }, serviceWorkers: 'block', reducedMotion: 'reduce', acceptDownloads: true });
   await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
-  await ctx.clock.setFixedTime(new Date((o.day || '2027-01-04') + 'T09:00:00'));
+  /* tick: a clock the test can run forward, for the round timer */
+  if (o.tick) { await ctx.clock.install({ time: new Date(o.day + 'T09:00:00') }); } else { await ctx.clock.setFixedTime(new Date((o.day || '2027-01-04') + 'T09:00:00')); }
   if (o.auth) { await ctx.addInitScript((a) => { if (!localStorage.getItem('rounds262.auth') && !sessionStorage.getItem('s')) { sessionStorage.setItem('s', '1'); localStorage.setItem('rounds262.auth', a); } }, o.auth); }
   const p = await ctx.newPage(); p.setDefaultTimeout(8000);
   p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
