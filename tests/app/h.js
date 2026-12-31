@@ -24,7 +24,7 @@ function madeUpHealth(to) {
   const days = {};
   for (let i = 0; i < 14; i++) {
     const d = new Date(Date.parse(to + 'T12:00:00Z') - i * 864e5).toISOString().slice(0, 10), one = (u, v) => ({ u, n: 1, min: v, max: v, avg: v, last: v });
-    days[d] = { d, m: { resting_heart_rate: one('count/min', 70 + i % 4), heart_rate: { u: 'count/min', n: 200, min: 56, max: 121, avg: 82, last: 80 }, blood_oxygen_saturation: { u: '%', n: 5, min: 94, max: 99, avg: 96 + i % 3, last: 97 }, respiratory_rate: one('count/min', 15 + i % 2), heart_rate_variability: one('ms', 30 + i % 5) },
+    days[d] = { d, m: { resting_heart_rate: one('count/min', 70 + i % 4), heart_rate: { u: 'count/min', n: 200, min: 56, max: 121, avg: 82, last: 80 }, blood_oxygen_saturation: { u: '%', n: 5, min: 94, max: 99, avg: 96 + i % 3, last: 97 }, respiratory_rate: { u: 'count/min', n: 9, min: 12, max: 17, avg: 15 + i % 2, last: 15 }, step_count: { u: 'count', n: 40, min: 5, max: 400, avg: 90, last: 60, tot: 4120 + i * 611 % 5000 }, active_energy: { u: 'kJ', n: 40, min: 1, max: 90, avg: 28, last: 20, tot: 1000 }, heart_rate_variability: one('ms', 30 + i % 5) },
       sleep: { asleep: 390 + (i * 37) % 90, start: '23:10', end: '06:40' }, hrH: Array.from({ length: 24 }, (x, h) => (h < 21 ? 60 + h : null)), w: i ? undefined : [{ name: 'Boxing', start: '10:00', min: 22, hrAvg: 104, hrMax: 121, curve: [80, 95, 110, 121, 100] }] };
   }
   return { at: Date.parse(to + 'T08:30:00'), got: Date.parse(to + 'T08:31:00'), days };

@@ -17,15 +17,17 @@
   }
   /* o: id, title, type (bar or line), pts [{ x: 0 to 1, v, name, text }], w, h, zero, whole, fixed (gridlines), step, xt [{ x, t }], slot (0 to 1), cols, plain */
   function chart(o) {
-    var L = o.fixed ? 26 : 40, R = 10, T = 10, B = 24, w = Math.max(140, Math.round(o.w)), h = o.h || 170, pw = w - L - R, ph = h - T - B;
     var pts = o.pts, vals = pts.map(function (p) { return p.v; });
     var lo = o.zero ? 0 : Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
     if (!o.zero && hi - lo < 4) { lo -= 2; hi += 2; }
     if (hi === lo) { hi = lo + 1; }
     var tk = o.fixed || ticks(lo, hi, o.whole), a = tk[0], z = tk[tk.length - 1];
+    /* Room on the left for the longest label */
+    var tick = function (t) { return t.toLocaleString('en-GB'); }, L = o.fixed ? 26 : Math.max(40, 8 + 8 * Math.max.apply(null, tk.map(function (t) { return tick(t).length; })));
+    var R = 10, T = 10, B = 24, w = Math.max(140, Math.round(o.w)), h = o.h || 170, pw = w - L - R, ph = h - T - B;
     var X = function (x) { return L + x * pw; }, Y = function (v) { return T + ph - (v - a) / (z - a) * ph; };
     var s = '';
-    tk.forEach(function (t) { s += '<line class="grid" x1="' + L + '" x2="' + (w - R) + '" y1="' + f1(Y(t)) + '" y2="' + f1(Y(t)) + '"/><text class="ax" x="' + (L - 6) + '" y="' + f1(Y(t) + 4) + '" text-anchor="end">' + t + '</text>'; });
+    tk.forEach(function (t) { s += '<line class="grid" x1="' + L + '" x2="' + (w - R) + '" y1="' + f1(Y(t)) + '" y2="' + f1(Y(t)) + '"/><text class="ax" x="' + (L - 6) + '" y="' + f1(Y(t) + 4) + '" text-anchor="end">' + tick(t) + '</text>'; });
     (o.xt || []).forEach(function (t) { s += '<text class="ax" x="' + f1(X(t.x)) + '" y="' + (h - 6) + '" text-anchor="' + (t.t.length < 3 ? 'middle' : t.x < .06 ? 'start' : t.x > .94 ? 'end' : 'middle') + '">' + esc(t.t) + '</text>'; });
     if (o.type === 'bar') {
       var bw = Math.min(24, Math.max(3, (o.slot || 1 / pts.length) * pw - 2));

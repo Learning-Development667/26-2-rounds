@@ -4,7 +4,7 @@
    The plan comes from content/programme.js. Nothing here interprets health data. */
 (function () {
   'use strict';
-  var VERSION = '2.3.1';
+  var VERSION = '2.3.2';
   var P = window.PROGRAMME;
   var KEY = 'rounds262';
   var DKEY = KEY + '.v2', AUTHKEY = KEY + '.auth', SIGNKEY = KEY + '.signin';
@@ -508,7 +508,7 @@
   function hNum(v) { return v == null ? '' : Math.abs(v) >= 100 ? String(Math.round(v)) : String(Math.round(v * 10) / 10); }
   function hUnit(u) { return H_UNIT[u] != null ? H_UNIT[u] : (u || ''); }
   function hVal(k, m) {
-    var u = hUnit(m.u), w = function (v) { return hNum(v) + (u ? ' ' + u : ''); };
+    var kj = m.u === 'kJ', u = k === 'respiratory_rate' ? 'a minute' : kj ? 'kcal' : /^dB/.test(m.u) ? 'dB' : hUnit(m.u), w = function (v) { return hNum(kj ? v / 4.184 : v) + (u ? ' ' + u : ''); };
     if (m.tot != null) { return w(m.tot); }
     if (k === 'heart_rate') { return hNum(m.min) + ' to ' + hNum(m.max) + ' bpm, average ' + hNum(m.avg); }
     return m.n > 1 && m.min !== m.max ? w(m.avg) + ' average (' + hNum(m.min) + ' to ' + hNum(m.max) + ')' : w(m.avg);
@@ -560,7 +560,7 @@
   function viewDay(iso) {
     var p = dayPlan(iso), t = today(), h = '';
     var nav = '<div class="daynav"><a class="btn icon-only" href="#/day/' + addDays(iso, -1) + '" aria-label="Previous day, ' + esc(longDate(addDays(iso, -1))) + '">' + icon('left') + '</a>' +
-      '<div class="daytitle"><h2 tabindex="-1" id="page-h">' + (iso === t ? 'Today' : esc(longDate(iso))) + '</h2><p class="sub">' + (iso === t ? esc(longDate(iso)) + ' · ' : '') + weekLine(iso) + '</p></div>' +
+      '<div class="daytitle"><h2 tabindex="-1" id="page-h">' + (iso === t ? 'Today' : esc(longDate(iso))) + '</h2><p class="sub">' + [iso === t ? esc(longDate(iso)) : '', weekLine(iso)].filter(Boolean).join(' · ') + '</p></div>' +
       '<a class="btn icon-only" href="#/day/' + addDays(iso, 1) + '" aria-label="Next day, ' + esc(longDate(addDays(iso, 1))) + '">' + icon('right') + '</a></div>';
     h += nav + (isCoach() ? '<p class="coach">' + COACH + '</p>' : '') + noteHtml();
     if (CFG && !auth && iso === t) { h += '<p class="msg warn">Signed out ' + (onHome() ? 'in this app' : 'in this browser') + '. What you log stays here until you <a href="#/settings">sign in</a>.</p>'; }
@@ -1040,7 +1040,8 @@
       overTime({ id: 'ox', title: 'Blood oxygen', type: 'line', whole: true, unit: 'Percent' }, say2(metric('blood_oxygen_saturation', function (m) { return m.avg; }), '%, average'), first, t),
       overTime({ id: 'resp', title: 'Breathing rate', type: 'line', whole: true, unit: 'Breaths a minute' }, say2(metric('respiratory_rate', function (m) { return m.avg; }), ' breaths a minute, average'), first, t),
       overTime({ id: 'sleep', title: 'Sleep', type: 'bar', zero: true, unit: 'Time asleep' }, days.filter(function (d) { var s = HEALTH.days[d].sleep; return s && s.asleep > 0; }).map(function (d) { var a = Math.round(HEALTH.days[d].sleep.asleep); return { iso: d, v: n1(a / 60), text: hMins(a) }; }), first, t),
-      overTime({ id: 'hrv', title: 'Heart rate variability', type: 'line', whole: true, unit: 'Milliseconds' }, say2(metric('heart_rate_variability', function (m) { return m.avg; }), ' ms, average'), first, t)
+      overTime({ id: 'hrv', title: 'Heart rate variability', type: 'line', whole: true, unit: 'Milliseconds' }, say2(metric('heart_rate_variability', function (m) { return m.avg; }), ' ms, average'), first, t),
+      overTime({ id: 'steps', title: 'Steps', type: 'bar', zero: true, whole: true, unit: 'Steps a day' }, metric('step_count', function (m) { return m.tot; }).map(function (p) { p.v = Math.round(p.v); p.text = p.v.toLocaleString('en-GB') + ' steps' + (p.iso === t ? ' so far' : ''); return p; }), first, t)
     ].filter(Boolean);
     h += vit.length ? vit.map(function (c) { return card(c); }).join('') : card('', 'Apple Health', signedIn() ? 'No readings yet. They show here once Health Auto Export has sent some.' : CFG ? 'Sign in, in Settings, to see your readings here.' : 'Not connected yet. Your readings show here once the app has a signal and you are signed in.');
     var br = all.filter(function (e) { return typeof e.br === 'number'; }).map(function (e) { return { iso: e.iso, v: e.br, text: e.br + ' out of 10, ' + sessionName(e.sid).split(':')[0] }; });

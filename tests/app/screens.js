@@ -81,6 +81,8 @@ const { chromium, BARE, ok, end, phone, madeUpHealth } = require('./h.js');
   const axe = fs.readFileSync(K.AXE, 'utf8');
   const shots = K.work('shots/');
   let viol = [], small = [], wide = [];
+  const early = await phone(b, { day: '2026-12-31' }); await early.goto(BARE); ok('S35b before week 1 the date has no stray dot', await early.locator('.daytitle .sub').innerText() === 'Thursday 31 December', await early.locator('.daytitle .sub').innerText()); await early.context().close();
+  const cut = [];
   for (const [w, h] of [[320, 700], [420, 900], [740, 900], [1440, 900]]) {
     p = await phone(b, { w, h, day: '2027-01-16' });
     await p.goto(BARE); await p.evaluate(([s, h]) => { localStorage.setItem('rounds262.v2', s); localStorage.setItem('rounds262.health', h); }, [store, JSON.stringify(madeUpHealth('2027-01-16'))]); await p.reload();
@@ -91,14 +93,16 @@ const { chromium, BARE, ok, end, phone, madeUpHealth } = require('./h.js');
       const r = await p.evaluate(() => axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }));
       r.violations.forEach((v) => viol.push([w, name, v.id, v.nodes[0].html.slice(0, 120)]));
       const m = await p.evaluate(() => ({ over: document.documentElement.scrollWidth > innerWidth, small: [...document.querySelectorAll('button, a.btn, .tabs a, .days a, summary, input:not([type=radio]), select, header a')].filter((e) => { const q = e.getBoundingClientRect(); return q.width && (q.height < 47.5 || q.width < 44); }).map((e) => e.outerHTML.slice(0, 80)) }));
-      if (w === 420 && name === 'today') { ok('S36 vitals and the watch workout show on the day', /Vitals/.test(await p.text()) && /Boxing/.test(await p.text()) && /highest 121 bpm/.test(await p.text())); ok('S36a the readings list gives the sleep times', /Sleep\s*6 h 30 m, 23:10 to 06:40/.test(await p.evaluate(() => document.querySelector('.vitals').textContent)), await p.evaluate(() => document.querySelector('.vitals').textContent)); }
-      if (w === 420 && name === 'progress') { ok('S36b five vitals charts', await p.locator('[data-chart="rhr"], [data-chart="ox"], [data-chart="resp"], [data-chart="sleep"], [data-chart="hrv"]').count() === 5); }
+      if (w === 420 && name === 'today') { ok('S36 vitals and the watch workout show on the day', /Vitals/.test(await p.text()) && /Boxing/.test(await p.text()) && /highest 121 bpm/.test(await p.text())); ok('S36c breathing is a minute, not bpm, and energy is in kcal', /15 a minute average \(12 to 17\)/.test(await p.evaluate(() => document.querySelector('.vitals').textContent)) && /239 kcal/.test(await p.evaluate(() => document.querySelector('.vitals').textContent)), await p.evaluate(() => document.querySelector('.vitals').textContent)); ok('S36a the readings list gives the sleep times', /Sleep\s*6 h 30 m, 23:10 to 06:40/.test(await p.evaluate(() => document.querySelector('.vitals').textContent)), await p.evaluate(() => document.querySelector('.vitals').textContent)); }
+      if (w === 420 && name === 'progress') { ok('S36b six vitals charts', await p.locator('[data-chart="rhr"], [data-chart="ox"], [data-chart="resp"], [data-chart="sleep"], [data-chart="hrv"], [data-chart="steps"]').count() === 6 && /4,120 steps so far/.test(await p.locator('[data-chart="steps"]').first().evaluate((e) => e.closest('section').textContent)), await p.locator('[data-chart="steps"]').first().evaluate((e) => e.closest('section').textContent)); }
+      if (name === 'progress') { cut.push(...await p.evaluate(() => { document.querySelectorAll('.chart').forEach((c) => c.scrollIntoView()); return [...document.querySelectorAll('.chart svg text')].filter((t) => { const a = t.getBBox(), v = t.ownerSVGElement.viewBox.baseVal; return a.x < 0 || a.x + a.width > v.width; }).map((t) => t.textContent); })); }
       if (m.over) { wide.push([w, name]); }
       small.push(...m.small.map((s) => [w, name, s]));
       await p.screenshot({ path: shots + w + '-' + name + '.png', fullPage: name !== 'plan' });
     }
     await p.context().close();
   }
+  ok('S36d no chart label is cut off', !cut.length, cut);
   ok('S37 no accessibility failures (axe, WCAG 2.2 AA) on 7 screens at 4 sizes', !viol.length, viol);
   ok('S38 nothing scrolls sideways', !wide.length, wide);
   ok('S39 everything you tap is at least 48 px high', !small.length, small.slice(0, 6));
