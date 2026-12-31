@@ -4,7 +4,7 @@
    The plan comes from content/programme.js. Nothing here interprets health data. */
 (function () {
   'use strict';
-  var VERSION = '2.1.1';
+  var VERSION = '2.2.0';
   var P = window.PROGRAMME;
   var KEY = 'rounds262';
   var DKEY = KEY + '.v2', AUTHKEY = KEY + '.auth', SIGNKEY = KEY + '.signin';
@@ -417,7 +417,7 @@
   function draftKey(f) { return f.dataset.form + '|' + f.dataset.iso + '|' + (f.dataset.sid || ''); }
   function dropDraft(f) { delete drafts[draftKey(f)]; lsSet(DRKEY, drafts); }
   function applyDrafts() {
-    main.querySelectorAll('form[data-form="test"], form[data-form="adjust"]').forEach(function (f) {
+    main.querySelectorAll('form[data-form="test"], form[data-form="adjust"], form[data-form="summary"]').forEach(function (f) {
       var d = drafts[draftKey(f)];
       if (!d) { return; }
       Object.keys(d).forEach(function (n) {
@@ -434,9 +434,10 @@
   document.addEventListener('input', function (ev) {
     var i = ev.target, f = i.form;
     if (!main.contains(i)) { return; }
+    if (i.id === 'sum-m') { emojiHint(i); }
     if (i.matches('textarea[data-note]')) { typing = true; clearTimeout(noteTimer); noteTimer = setTimeout(function () { saveNote(i); }, 700); return; }
     if (i.type !== 'radio' && i.tagName !== 'SELECT') { typing = true; }
-    if (f && (f.dataset.form === 'test' || f.dataset.form === 'adjust')) {
+    if (f && (f.dataset.form === 'test' || f.dataset.form === 'adjust' || f.dataset.form === 'summary')) {
       var k = draftKey(f); drafts[k] = drafts[k] || {}; drafts[k][i.name] = i.value; lsSet(DRKEY, drafts);
       var m = f.querySelector('.unsaved'); if (m) { m.hidden = false; }
     }
@@ -532,6 +533,7 @@
       '<a class="btn icon-only" href="#/day/' + addDays(iso, 1) + '" aria-label="Next day, ' + esc(longDate(addDays(iso, 1))) + '">' + icon('right') + '</a></div>';
     h += nav + (isCoach() ? '<p class="coach">' + COACH + '</p>' : '') + noteHtml();
     if (iso !== t) { h += '<p class="back-today"><a href="#/today">Back to today</a></p>'; }
+    if (iso === t && dow(t) === 6 && !isCoach() && !readOnly() && summaryWeeks().indexOf(weekNo(t)) >= 0) { h += '<p class="back-today"><a href="#/progress">Share this week\'s summary</a></p>'; }
     if (p.kind === 'before') {
       h += '<section class="card"><h3>Training starts ' + esc(longDate(P.start)) + '</h3><p>Day one is your baseline fitness test. Have a look at it now so you know what\'s coming.</p><p><a class="btn" href="#/day/' + P.start + '">See the baseline test</a></p></section>' + vitalsHtml(iso);
       return h;
@@ -719,6 +721,105 @@
     return h;
   }
 
+  /* ---------------- The weekly summary PDF ----------------
+     weekReport picks out the only things that ever go in it: sessions done, minutes, levels gone up, bests, and Mark's own
+     message. Vitals, breathlessness, notes, how it felt, missed sessions and rest days are never handed over. */
+  var GIVING = 'https://www.justgiving.com/page/manchestermarathon2027-markbrown', logo = null;
+  function punchRate(e) {
+    var r = e.sid === 'bag' ? e.rounds || [] : e.sid === 'test' && e.test ? [e.test.bag1, e.test.bag2, e.test.bag3] : [], m = e.sid === 'bag' && e.lv ? P.bagLevels[Math.min(P.maxLevel, e.lv)].mins : 2;
+    r = r.filter(function (x) { return x > 0; });
+    return r.length ? { n: r.length, avg: Math.round(r.reduce(function (a, b) { return a + b; }, 0) / r.length / m), best: Math.round(Math.max.apply(null, r) / m) } : null;
+  }
+  function doneList() { return entries().filter(function (e) { return e.st === 'done'; }).sort(function (a, b) { return a.iso === b.iso ? a.t - b.t : a.iso < b.iso ? -1 : 1; }); }
+  function weekDates(w) {
+    var a = parse(addDays(P.start, (w - 1) * 7)), b = parse(addDays(P.start, w * 7 - 1));
+    return a.getDate() + (a.getMonth() === b.getMonth() ? '' : ' ' + MONTHS[a.getMonth()]) + ' to ' + b.getDate() + ' ' + MONTHS[b.getMonth()] + ' ' + b.getFullYear();
+  }
+  function weekReport(w, message) {
+    var mon = addDays(P.start, (w - 1) * 7), sun = addDays(mon, 6), upTo = doneList().filter(function (e) { return e.iso <= sun && e.iso >= P.start; });
+    var now = upTo.filter(function (e) { return e.iso >= mon; }), before = upTo.filter(function (e) { return e.iso < mon; });
+    var sum = function (l) { return l.reduce(function (a, e) { return a + e.min; }, 0); }, high = [], wc = weekCount(w), on = today() < sun ? today() : sun, ph = phaseOf(w);
+    if (wc.of && wc.done === wc.of) { high.push('Every planned session done'); }
+    Object.keys(P.tracks).forEach(function (k) {
+      var h = Object.keys(D.hist).map(function (i) { return D.hist[i]; }).filter(function (x) { return x.track === k && x.iso >= mon && x.iso <= sun; }).sort(function (a, b) { return a.t - b.t; });
+      if (h.length && +h[h.length - 1].to > +h[0].from) { high.push(P.tracks[k].name + ': up to level ' + (+h[h.length - 1].to)); }
+    });
+    var top = function (l, f) { return l.reduce(function (a, e) { return Math.max(a, f(e) || 0); }, 0); };
+    var rate = function (e) { var r = punchRate(e); return r && r.best; }, walk = function (e) { return trackOf(e.sid) === 'walk' ? e.min : 0; };
+    if (top(now, rate) > top(before, rate)) { high.push('Fastest punch bag round' + (top(before, rate) ? ' yet' : '') + ': ' + top(now, rate) + ' punches a minute'); }
+    if (top(now, walk) > top(before, walk)) { high.push('Longest walk' + (top(before, walk) ? ' yet' : '') + ': ' + top(now, walk) + ' minutes'); }
+    var re = now.filter(function (e) { return e.sid === 'test' && e.test; })[0], base = before.filter(function (e) { return e.sid === 'test' && e.test; })[0];
+    if (re && base) {
+      [['pressUps', 'Press-ups'], ['shoulder', 'Shoulder press'], ['bandRow', 'Band rows']].forEach(function (f) {
+        var a = base.test[f[0]], z = re.test[f[0]];
+        if (typeof a === 'number' && z > a && (f[0] !== 'pressUps' || base.test.pressUpKind === re.test.pressUpKind)) { high.push(f[1] + ': ' + z + ', up ' + (z - a) + ' since my first test'); }
+      });
+    }
+    if (before.length) { high.push(sum(upTo) + ' minutes trained since I started'); }
+    var bars = [], xt = [], i, v, charts = [], T = window.ROUNDS_CHART.ticks;
+    for (i = 1; i <= P.weeks; i++) {
+      v = sum(upTo.filter(function (e) { return weekNo(e.iso) === i; }));
+      if (i <= w) { bars.push({ x: (i - .5) / P.weeks, v: v, w: i }); }
+      if (i % 2) { xt.push({ x: (i - .5) / P.weeks, t: String(i) }); }
+    }
+    charts.push({ title: 'Minutes trained each week', last: 'Week ' + w + ': ' + plural(sum(now), 'minute'), alt: bars.map(function (b) { return 'Week ' + b.w + ', ' + b.v; }).join('. ') + '.', bars: bars, xt: xt, ticks: T(0, Math.max.apply(null, bars.map(function (b) { return b.v; })) || 1, true) });
+    var pr = upTo.map(function (e) { var r = punchRate(e); return r ? { iso: e.iso, v: r.avg } : null; }).filter(Boolean);
+    if (pr.length > 2 && diff(pr[0].iso, pr[pr.length - 1].iso) > 0) {
+      var span = diff(pr[0].iso, pr[pr.length - 1].iso), vs = pr.map(function (p) { return p.v; });
+      charts.push({ title: 'Punches a minute', last: 'Latest: ' + vs[vs.length - 1] + ' a minute', alt: pr.map(function (p) { return shortDate(p.iso) + ', ' + p.v; }).join('. ') + '.',
+        line: pr.map(function (p) { return { x: diff(pr[0].iso, p.iso) / span, v: p.v }; }), xt: dateTicks(pr[0].iso, pr[pr.length - 1].iso), ticks: T(Math.min.apply(null, vs) - 2, Math.max.apply(null, vs) + 2, true) });
+    }
+    return {
+      file: '26.2 Rounds, week ' + w + ' of ' + P.weeks, title: 'My training: week ' + w + ' of ' + P.weeks, dates: weekDates(w) + (ph ? ' \u00B7 ' + ph.name : ''),
+      race: 'Training for the adidas Manchester Marathon, 18 April 2027', message: String(message || '').trim().slice(0, 280),
+      stats: [[String(now.length), now.length === 1 ? 'session' : 'sessions'], [String(sum(now)), 'minutes'], [String(Math.max(0, diff(on, P.race))), 'days to race day']],
+      done: now.map(function (e) { var s = P.session(e.sid, {}, w), n = (e.rounds || []).length; return { day: P.dayNames[dow(e.iso)].slice(0, 3), name: s ? s.title : 'Session', detail: (e.sid === 'bag' && n ? plural(n, 'round') + ', ' : '') + e.min + ' min' }; }),
+      high: high.slice(0, 6), charts: charts, link: GIVING, linkText: GIVING.replace('https://www.', '')
+    };
+  }
+  function summaryWeeks() { var out = []; doneList().forEach(function (e) { var w = weekNo(e.iso); if (w >= 1 && w <= P.weeks && out.indexOf(w) < 0) { out.push(w); } }); return out; }
+  /* From Monday to Thursday the week people want is usually the one just finished */
+  function summaryWeek() {
+    var ws = summaryWeeks(), w = weekNo(today());
+    if (ws.indexOf(ui.sumWeek) >= 0) { return ui.sumWeek; }
+    if (dow(today()) < 4 && ws.indexOf(w - 1) >= 0) { return w - 1; }
+    return ws.indexOf(w) >= 0 ? w : ws[ws.length - 1];
+  }
+  function summaryCard() {
+    if (isCoach() || readOnly()) { return ''; }
+    var w = summaryWeek(), h = '<section class="card" id="summary"><h3>Weekly summary to share</h3>';
+    if (!w) { return h + '<p class="meta">A one-page PDF of your week for WhatsApp. Ready once you\'ve logged your first session.</p></section>'; }
+    getLogo();
+    var r = weekReport(w, ''), ws = summaryWeeks();
+    h += '<form novalidate data-form="summary" data-iso="' + w + '">';
+    if (ws.length > 1) { h += '<div class="field"><label for="sum-w">Week</label><select id="sum-w" data-act="sumweek">' + ws.slice().reverse().map(function (x) { return '<option value="' + x + '"' + (x === w ? ' selected' : '') + '>Week ' + x + ', ' + weekDates(x) + '</option>'; }).join('') + '</select></div>'; }
+    h += '<p><strong>' + (ws.length > 1 ? '' : 'Week ' + w + ', ' + weekDates(w) + '. ') + 'It will say:</strong></p><ul class="plain">' + ['<li>' + plural(r.done.length, 'session') + ', ' + r.stats[1][0] + ' minutes, ' + r.stats[2][0] + ' days to race day</li>'].concat(r.high.map(function (x) { return '<li>' + esc(x) + '</li>'; })).join('') + '</ul>' +
+      '<p class="meta">Plus the sessions you did, your charts and your JustGiving link. It never includes vitals, breathlessness, notes, missed sessions or rest days.</p>' +
+      '<div class="field"><label for="sum-m">Your message (optional, everyone you send it to will see it)</label><textarea id="sum-m" name="msg" rows="3" maxlength="280"></textarea><p class="meta" id="sum-e" role="status"></p></div>' +
+      '<div class="row"><button class="btn primary" type="submit">Share the PDF</button><button class="btn quiet" type="button" data-act="sum-save">Save a copy</button></div></form></section>';
+    return h;
+  }
+  /* Fetched ahead, so the share sheet can open straight from the tap */
+  function getLogo() {
+    if (logo) { return Promise.resolve(); }
+    return fetch('images/pcuk-logo.jpg').then(function (r) { if (!r.ok) { throw new Error('logo'); } return r.arrayBuffer(); }).then(function (b) { logo = new Uint8Array(b); }).catch(function () { /* the PDF then says it in words */ });
+  }
+  function emojiHint(ta) { var p = document.getElementById('sum-e'), t = ta && window.ROUNDS_REPORT.drops(ta.value) ? 'Emoji can\'t go in the PDF, so they\'ll be left out. Add them to your WhatsApp message instead.' : ''; if (p && p.textContent !== t) { p.textContent = t; } }
+  function saveFile(blob, name) {
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  function makeSummary(f, share) {
+    var w = +f.dataset.iso, msgText = f.elements.msg.value, name = '26-2-rounds-week-' + w + '.pdf';
+    var go = function () {
+      var file = new File([window.ROUNDS_REPORT.build(weekReport(w, msgText), logo)], name, { type: 'application/pdf' });
+      var keep = function () { saveFile(file, name); note = { t: 'Saved as ' + name + '. In WhatsApp, attach it as a document.', k: 'ok' }; say(note.t); render(true); };
+      if (!share || !navigator.canShare || !navigator.canShare({ files: [file] })) { keep(); return; }
+      navigator.share({ files: [file] }).then(function () { say('Shared.'); }, function (e) { if (!e || e.name !== 'AbortError') { keep(); } });
+    };
+    if (logo) { go(); } else { getLogo().then(go); }
+  }
+
   /* ---------------- Progress ---------------- */
   function chartW() { return Math.min(728, main.clientWidth - 24) - 34; }
   function dateTicks(a, b) {
@@ -746,7 +847,7 @@
     });
     var h = '<h2 tabindex="-1" id="page-h">Progress</h2>' + noteHtml(), stat = function (v, l, x) { return '<div class="stat"><span class="big">' + v + '</span><span>' + l + '</span>' + (x || '') + '</div>'; };
     h += '<div class="stats">' + stat(Math.max(0, diff(t, P.race)), 'days to race day') + stat(wc.done + ' of ' + wc.of, 'sessions this week', wc.extra ? '<span class="extra">plus ' + wc.extra + ' extra</span>' : '') +
-      stat(all.length, 'sessions done') + stat(mins, 'minutes trained') + stat(walked, 'minutes walked') + stat(rounds, 'punch bag rounds') + '</div>';
+      stat(all.length, 'sessions done') + stat(mins, 'minutes trained') + stat(walked, 'minutes walked') + stat(rounds, 'punch bag rounds') + '</div>' + summaryCard();
     var card = function (c, title, wait) { return '<section class="card">' + (c || '<h4>' + title + '</h4><p class="meta">' + wait + '</p>') + '</section>'; };
 
     /* Training */
@@ -756,9 +857,8 @@
     h += card(mins ? window.ROUNDS_CHART({ id: 'weeks', title: 'Minutes trained each week', type: 'bar', zero: true, whole: true, pts: wk, xt: ticksW, slot: 1 / P.weeks, w: chartW(), cols: ['Week', 'Minutes'] }) : '', 'Minutes trained each week', 'Starts with your first session.');
     var bag = [];
     all.forEach(function (e) {
-      var r = e.sid === 'bag' ? e.rounds || [] : e.sid === 'test' && e.test ? [e.test.bag1, e.test.bag2, e.test.bag3] : [], m = e.sid === 'bag' && e.lv ? P.bagLevels[Math.min(P.maxLevel, e.lv)].mins : 2;
-      r = r.filter(function (x) { return x > 0; });
-      if (r.length) { var v = Math.round(r.reduce(function (a, b) { return a + b; }, 0) / r.length / m); bag.push({ iso: e.iso, v: v, text: v + ' punches a minute, ' + plural(r.length, 'round') }); }
+      var r = punchRate(e);
+      if (r) { bag.push({ iso: e.iso, v: r.avg, text: r.avg + ' punches a minute, ' + plural(r.n, 'round') }); }
     });
     h += card(overTime({ id: 'bag', title: 'Punches a minute', type: 'line', whole: true, unit: 'Punches a minute' }, bag), 'Punches a minute', 'Shows once you log the punch counter. More punches at the same easy pace means you\'re getting fitter.');
     var opts = [], pick = ui.exPick;
@@ -964,10 +1064,10 @@
     approve: function (b) { accessChange(b.dataset.uid, 'approve'); },
     decline: function (b) { accessChange(b.dataset.uid, 'decline'); },
     revoke: function (b) { accessChange(b.dataset.uid, 'revoke'); },
+    'sum-save': function (b) { makeSummary(b.form, false); },
     export: function () {
       var blob = new Blob([JSON.stringify({ app: '26.2 Rounds', version: VERSION, saved: new Date().toISOString(), data: D }, null, 1)], { type: 'application/json' });
-      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = '26-2-rounds-' + today() + '.json';
-      document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      saveFile(blob, '26-2-rounds-' + today() + '.json');
       say('Your copy is downloading.');
     }
   };
@@ -984,6 +1084,7 @@
     }, function () { note = { t: 'That did not work. Try again in a minute.', k: 'warn' }; render(true); });
   }
   var FORMS = {
+    summary: function (f) { makeSummary(f, true); },
     adjust: function (f) {
       var iso = f.dataset.iso, sid = f.dataset.sid, s = planned(iso, sid), old = entry(iso, sid), e = old ? JSON.parse(JSON.stringify(old)) : { iso: iso, sid: sid, lv: trackOf(sid) ? s.level : null };
       e.st = 'done';
@@ -1077,6 +1178,9 @@
   document.addEventListener('change', function (ev) {
     var s = ev.target;
     if (s.matches('textarea[data-note]')) { saveNote(s); typing = false; return; }
+    if (s.matches('#sum-m')) { typing = false; return; }
+    if (s.matches('select[data-act="expick"]')) { ui.exPick = s.value; render(true); return; }
+    if (s.matches('select[data-act="sumweek"]')) { ui.sumWeek = +s.value; render(true); return; }
     if (s.matches('select[data-act="breath"]')) {
       var e = entry(s.dataset.iso, s.dataset.sid); if (!e) { return; }
       e.br = s.value === '' ? null : +s.value; putEntry(e); say('Breathlessness saved.');

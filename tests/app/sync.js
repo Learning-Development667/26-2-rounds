@@ -66,6 +66,7 @@ const cloud = async () => { const r = await fetch(L.docs('demo-rounds') + '/priv
   ok('Y12g the vitals card is on Today for Mark', /Vitals/.test(await a.text()) && /75 bpm/.test(await a.text()) && /Last received today at 08:30/.test(await a.text()), await a.text());
   ok('Y12h and for his coach', /75 bpm/.test(await v.text()) && /watch on Mark's wrist/.test(await v.text()), await v.text());
   await v.go('#/progress'); ok('Y12i with the vitals charts', await v.locator('[data-chart="rhr"] svg, [data-chart="ox"] svg, [data-chart="sleep"] svg').count() === 3);
+  ok('Y12j sharing the weekly summary is left to Mark', await v.locator('#summary').count() === 0);
   await a.go('#/settings'); await a.waitForSelector('[data-act="revoke"]');
   /* Signing in inside the home-screen app: paste the link instead of opening it */
   const q = await phone(b, { day: '2027-01-08' });
@@ -78,7 +79,7 @@ const cloud = async () => { const r = await fetch(L.docs('demo-rounds') + '/priv
   await a.click('[data-act="revoke"]'); await a.waitForTimeout(1200);
   await v.go('#/settings');
   /* Her phone checks every half minute, so it may already have noticed */
-  if (await v.locator('[data-act="sync"]').count()) { await v.click('[data-act="sync"]'); }
+  await v.click('[data-act="sync"]', { timeout: 1500 }).catch(() => 0);
   await v.waitForTimeout(1500); await v.go('#/today');
   ok('Y13 once removed she sees nothing, even what was on her phone', !/Done, 25 minutes|75 bpm/.test(await v.text()) && !(await v.evaluate(() => localStorage.getItem('rounds262.health') || '')).includes('2027'), (await v.text()).slice(0, 300));
   /* New accounts switched off in Firebase */

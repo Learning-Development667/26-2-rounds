@@ -10,7 +10,7 @@ Version 2 is a rebuild: one training plan, one person training, and his coach. T
 
 - Plain HTML, CSS and JavaScript with no libraries, served by GitHub Pages from the `main` branch.
 - `content/programme.js` holds the plan: the 15 weeks, every exercise, warm-up, stretch and level.
-- `js/app.js` holds the app and `js/charts.js` draws the charts. Styles are in `index.html`.
+- `js/app.js` holds the app and `js/charts.js` draws the charts. `js/report.js` writes the weekly summary PDF. Styles are in `index.html`.
 - Everything is saved on the device first. Signed in, it also syncs to one private Firebase document, `private/training`.
 - `firestore.rules` holds the Firebase rules. Only the owner can write. The coach he has approved in Settings can read everything and add to the training log. Everything else is closed.
 

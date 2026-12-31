@@ -65,4 +65,5 @@
   document.addEventListener('pointermove', point);
   document.addEventListener('pointerdown', point);
   window.ROUNDS_CHART = chart;
+  window.ROUNDS_CHART.ticks = ticks;
 })();
