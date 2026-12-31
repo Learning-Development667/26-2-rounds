@@ -4,7 +4,7 @@
    The plan comes from content/programme.js. Nothing here interprets health data. */
 (function () {
   'use strict';
-  var VERSION = '2.0.0';
+  var VERSION = '2.0.1';
   var P = window.PROGRAMME;
   var KEY = 'rounds262';
   var DKEY = KEY + '.v2', AUTHKEY = KEY + '.auth', SIGNKEY = KEY + '.signin';
@@ -661,7 +661,10 @@
       return '<form novalidate data-form="finish"><div class="field"><label for="em2">Your email address, to finish signing in</label><input id="em2" name="email" type="email" autocomplete="email" required></div>' +
         (ui.signErr ? msg(ui.signErr, 'warn') : '') + '<button class="btn primary" type="submit">Finish signing in</button></form>';
     }
-    if (ui.signSent) { return msg('Check your email for the sign-in link and open it on this device.', 'ok') + '<button class="btn quiet" data-act="sign-again">Use a different email</button>'; }
+    if (ui.signSent) { return msg('Check your email for the sign-in link.', 'ok') +
+      '<p><strong>In a browser:</strong> open the link on this device.</p><p><strong>In the app on your home screen:</strong> don\'t open the link. Press and hold it in the email, choose Copy Link, then paste it here.</p>' +
+      '<form novalidate data-form="paste"><div class="field"><label for="lnk">Sign-in link</label><input id="lnk" name="link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
+      (ui.signErr ? msg(ui.signErr, 'warn') : '') + '<div class="row"><button class="btn primary" type="submit">Sign in with this link</button><button class="btn quiet" type="button" data-act="sign-again">Use a different email</button></div></form>'; }
     return '<form novalidate data-form="signin"><div class="field"><label for="em">Email address</label><input id="em" name="email" type="email" autocomplete="email" required value="' + esc(ui.signEmail) + '"></div>' +
       (ui.signErr ? msg(ui.signErr, 'warn') : '') + '<button class="btn primary" type="submit">Email me a sign-in link</button></form>';
   }
@@ -753,7 +756,7 @@
     sync: function () { syncNow(); paintSync(); },
     signout: function () { signOut(); note = { t: 'Signed out. Everything stays on this device.', k: 'ok' }; render(true); },
     recheck: function () { checkRole().then(function () { if (role() === 'owner' || role() === 'viewer') { syncNow(); loadPeople(); } render(true); }, function () { note = { t: 'Could not check just now. Try again in a minute.', k: 'warn' }; render(true); }); },
-    'sign-again': function () { ui.signSent = false; render(true); },
+    'sign-again': function () { ui.signSent = false; ui.signErr = ''; render(true); },
     people: function () { loadPeople(); },
     approve: function (b) { accessChange(b.dataset.uid, 'approve'); },
     decline: function (b) { accessChange(b.dataset.uid, 'decline'); },
@@ -836,6 +839,11 @@
       ui.signEmail = email; ui.signErr = '';
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { ui.signErr = 'That email address does not look right.'; render(true); return; }
       sendLink(email).then(function () { ui.signSent = true; render(true); }, function (e) { ui.signErr = signErr(e); render(true); });
+    },
+    paste: function (f) {
+      var code = codeFrom(new FormData(f).get('link')), pend = lsGet(SIGNKEY);
+      if (!code) { ui.signErr = 'That does not look like the sign-in link. Copy the whole link from the email.'; render(true); return; }
+      finishLink(pend && pend.email || ui.signEmail, code).then(afterSignIn, function (e) { ui.signErr = signErr(e); render(true); });
     },
     finish: function (f) {
       var email = String(new FormData(f).get('email') || '').trim();

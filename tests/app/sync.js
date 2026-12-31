@@ -41,6 +41,14 @@ const cloud = async () => { const r = await fetch(L.docs('demo-rounds') + '/priv
   ok('Y10 with nothing she can change', await v.locator('main button').count() === 0);
   await v.go('#/plan'); ok('Y11 nor on the plan', await v.locator('main button').count() === 0);
   await v.go('#/day/2027-01-04'); ok('Y12 nor on the test', await v.locator('[data-form="test"] button').count() === 0);
+  /* Signing in inside the home-screen app: paste the link instead of opening it */
+  const q = await phone(b, { day: '2027-01-08' });
+  await q.goto(EMU + '#/settings'); await q.fill('#em', 'viewer@example.com'); await q.click('[data-form="signin"] button'); await q.waitForSelector('#lnk');
+  await q.fill('#lnk', 'hello'); await q.click('[data-form="paste"] button[type=submit]');
+  ok('Y12b a wrong paste is explained', /does not look like the sign-in link/.test(await q.text()));
+  const c2 = await (await fetch(L.AU + '/emulator/v1/projects/demo-rounds/oobCodes')).json();
+  await q.fill('#lnk', c2.oobCodes.filter((x) => x.email === 'viewer@example.com').pop().oobLink); await q.click('[data-form="paste"] button[type=submit]'); await q.waitForTimeout(2000); await q.go('#/today');
+  ok('Y12c pasting the link signs her in', /Done, 25 minutes/.test(await q.text()), (await q.text()).slice(0, 200));
   await a.click('[data-act="revoke"]'); await a.waitForTimeout(1200);
   await v.go('#/settings'); await v.click('[data-act="sync"]'); await v.waitForTimeout(1500); await v.go('#/today');
   ok('Y13 once removed she sees nothing, even what was on her phone', !/Done, 25 minutes/.test(await v.text()), (await v.text()).slice(0, 300));
