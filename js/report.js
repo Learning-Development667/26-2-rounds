@@ -41,7 +41,7 @@
   function lit(s) { return '(' + codes(s).map(function (c) { return c === 40 || c === 41 || c === 92 ? '\\' + String.fromCharCode(c) : String.fromCharCode(c); }).join('') + ')'; }
   function hexText(s) { var o = 'FEFF'; for (var i = 0; i < s.length; i++) { o += ('000' + s.charCodeAt(i).toString(16)).slice(-4); } return '<' + o.toUpperCase() + '>'; }
 
-  /* r: { title, week, dates, phase, race, stats [[big, small]], message, done [{ day, name, detail }], high [text],
+  /* r: { title, week, dates, phase, race, stats [[big, small]], message, from, done [{ day, name, detail }], high [text],
      charts [{ title, last, bars or line [{ x, v }], xt [{ x, t }] }], link, linkText }.  logo: the bytes of the supplied JPEG. */
   function build(r, logo) {
     var ops = [], tags = [], H = 0, y = 0, linkBox = null;
@@ -109,7 +109,7 @@
       y += 16;
       var ls = wrap(r.message, 'r', 14, IN - 36), mh = ls.length * 20 + 44, my = y;
       deco(function () { box(M, my, IN, mh, FILL, 12); box(M, my + 12, 4, mh - 24, PCUK, 2); });
-      y += 10; text('From Mark', { b: 1, size: 12, col: PURPLE, x: M + 18, w: IN - 36 });
+      y += 10; text('From ' + r.from, { b: 1, size: 12, col: PURPLE, x: M + 18, w: IN - 36 });
       open('P'); ls.forEach(function (l) { y += 20; word(l, M + 18, y - 5, 'r', 14, INK); }); shut();
       y = my + mh;
     }

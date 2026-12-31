@@ -66,7 +66,9 @@ const cloud = async () => { const r = await fetch(L.docs('demo-rounds') + '/priv
   ok('Y12g the vitals card is on Today for Mark', /Vitals/.test(await a.text()) && /75 bpm/.test(await a.text()) && /Last received today at 08:30/.test(await a.text()), await a.text());
   ok('Y12h and for his coach', /75 bpm/.test(await v.text()) && /watch on Mark's wrist/.test(await v.text()), await v.text());
   await v.go('#/progress'); ok('Y12i with the vitals charts', await v.locator('[data-chart="rhr"] svg, [data-chart="ox"] svg, [data-chart="sleep"] svg').count() === 3);
-  ok('Y12j sharing the weekly summary is left to Mark', await v.locator('#summary').count() === 0);
+  await v.fill('#sum-m', 'Proud of him'); await v.waitForTimeout(300);
+  const [pdf] = await Promise.all([v.waitForEvent('download'), v.click('[data-act="sum-save"]')]), txt = require('fs').readFileSync(await pdf.path(), 'latin1');
+  ok('Y12j she can share the weekly summary, with her message under her own name', /\(From Coach Shelley \)/.test(txt) && /\(Proud of him \)/.test(txt) && !/\(From Mark \)/.test(txt) && !/bpm/.test(txt));
   await a.go('#/settings'); await a.waitForSelector('[data-act="revoke"]');
   /* Signing in inside the home-screen app: paste the link instead of opening it */
   const q = await phone(b, { day: '2027-01-08' });

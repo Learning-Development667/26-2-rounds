@@ -4,7 +4,7 @@
    The plan comes from content/programme.js. Nothing here interprets health data. */
 (function () {
   'use strict';
-  var VERSION = '2.2.0';
+  var VERSION = '2.2.1';
   var P = window.PROGRAMME;
   var KEY = 'rounds262';
   var DKEY = KEY + '.v2', AUTHKEY = KEY + '.auth', SIGNKEY = KEY + '.signin';
@@ -533,7 +533,7 @@
       '<a class="btn icon-only" href="#/day/' + addDays(iso, 1) + '" aria-label="Next day, ' + esc(longDate(addDays(iso, 1))) + '">' + icon('right') + '</a></div>';
     h += nav + (isCoach() ? '<p class="coach">' + COACH + '</p>' : '') + noteHtml();
     if (iso !== t) { h += '<p class="back-today"><a href="#/today">Back to today</a></p>'; }
-    if (iso === t && dow(t) === 6 && !isCoach() && !readOnly() && summaryWeeks().indexOf(weekNo(t)) >= 0) { h += '<p class="back-today"><a href="#/progress">Share this week\'s summary</a></p>'; }
+    if (iso === t && dow(t) === 6 && !readOnly() && summaryWeeks().indexOf(weekNo(t)) >= 0) { h += '<p class="back-today"><a href="#/progress">Share this week\'s summary</a></p>'; }
     if (p.kind === 'before') {
       h += '<section class="card"><h3>Training starts ' + esc(longDate(P.start)) + '</h3><p>Day one is your baseline fitness test. Have a look at it now so you know what\'s coming.</p><p><a class="btn" href="#/day/' + P.start + '">See the baseline test</a></p></section>' + vitalsHtml(iso);
       return h;
@@ -723,7 +723,8 @@
 
   /* ---------------- The weekly summary PDF ----------------
      weekReport picks out the only things that ever go in it: sessions done, minutes, levels gone up, bests, and Mark's own
-     message. Vitals, breathlessness, notes, how it felt, missed sessions and rest days are never handed over. */
+     message. Vitals, breathlessness, notes, how it felt, missed sessions and rest days are never handed over.
+     Mark and his coach can both make it. A message goes in under the name of whoever wrote it. */
   var GIVING = 'https://www.justgiving.com/page/manchestermarathon2027-markbrown', logo = null;
   function punchRate(e) {
     var r = e.sid === 'bag' ? e.rounds || [] : e.sid === 'test' && e.test ? [e.test.bag1, e.test.bag2, e.test.bag3] : [], m = e.sid === 'bag' && e.lv ? P.bagLevels[Math.min(P.maxLevel, e.lv)].mins : 2;
@@ -771,7 +772,7 @@
     }
     return {
       file: '26.2 Rounds, week ' + w + ' of ' + P.weeks, title: 'My training: week ' + w + ' of ' + P.weeks, dates: weekDates(w) + (ph ? ' \u00B7 ' + ph.name : ''),
-      race: 'Training for the adidas Manchester Marathon, 18 April 2027', message: String(message || '').trim().slice(0, 280),
+      race: 'Training for the adidas Manchester Marathon, 18 April 2027', message: String(message || '').trim().slice(0, 280), from: isCoach() ? COACH : 'Mark',
       stats: [[String(now.length), now.length === 1 ? 'session' : 'sessions'], [String(sum(now)), 'minutes'], [String(Math.max(0, diff(on, P.race))), 'days to race day']],
       done: now.map(function (e) { var s = P.session(e.sid, {}, w), n = (e.rounds || []).length; return { day: P.dayNames[dow(e.iso)].slice(0, 3), name: s ? s.title : 'Session', detail: (e.sid === 'bag' && n ? plural(n, 'round') + ', ' : '') + e.min + ' min' }; }),
       high: high.slice(0, 6), charts: charts, link: GIVING, linkText: GIVING.replace('https://www.', '')
@@ -786,16 +787,16 @@
     return ws.indexOf(w) >= 0 ? w : ws[ws.length - 1];
   }
   function summaryCard() {
-    if (isCoach() || readOnly()) { return ''; }
+    if (readOnly()) { return ''; }
     var w = summaryWeek(), h = '<section class="card" id="summary"><h3>Weekly summary to share</h3>';
-    if (!w) { return h + '<p class="meta">A one-page PDF of your week for WhatsApp. Ready once you\'ve logged your first session.</p></section>'; }
+    if (!w) { return h + '<p class="meta">A one-page PDF of ' + (isCoach() ? 'Mark\'s' : 'your') + ' week for WhatsApp. Ready once ' + (isCoach() ? 'his first session is logged' : 'you\'ve logged your first session') + '.</p></section>'; }
     getLogo();
     var r = weekReport(w, ''), ws = summaryWeeks();
     h += '<form novalidate data-form="summary" data-iso="' + w + '">';
     if (ws.length > 1) { h += '<div class="field"><label for="sum-w">Week</label><select id="sum-w" data-act="sumweek">' + ws.slice().reverse().map(function (x) { return '<option value="' + x + '"' + (x === w ? ' selected' : '') + '>Week ' + x + ', ' + weekDates(x) + '</option>'; }).join('') + '</select></div>'; }
     h += '<p><strong>' + (ws.length > 1 ? '' : 'Week ' + w + ', ' + weekDates(w) + '. ') + 'It will say:</strong></p><ul class="plain">' + ['<li>' + plural(r.done.length, 'session') + ', ' + r.stats[1][0] + ' minutes, ' + r.stats[2][0] + ' days to race day</li>'].concat(r.high.map(function (x) { return '<li>' + esc(x) + '</li>'; })).join('') + '</ul>' +
-      '<p class="meta">Plus the sessions you did, your charts and your JustGiving link. It never includes vitals, breathlessness, notes, missed sessions or rest days.</p>' +
-      '<div class="field"><label for="sum-m">Your message (optional, everyone you send it to will see it)</label><textarea id="sum-m" name="msg" rows="3" maxlength="280"></textarea><p class="meta" id="sum-e" role="status"></p></div>' +
+      '<p class="meta">Plus ' + (isCoach() ? 'the sessions Mark did, his charts and his' : 'the sessions you did, your charts and your') + ' JustGiving link. It never includes vitals, breathlessness, notes, missed sessions or rest days.</p>' +
+      '<div class="field"><label for="sum-m">Your message (optional, everyone you send it to will see it' + (isCoach() ? '. It goes in as from ' + COACH : '') + ')</label><textarea id="sum-m" name="msg" rows="3" maxlength="280"></textarea><p class="meta" id="sum-e" role="status"></p></div>' +
       '<div class="row"><button class="btn primary" type="submit">Share the PDF</button><button class="btn quiet" type="button" data-act="sum-save">Save a copy</button></div></form></section>';
     return h;
   }
@@ -942,7 +943,7 @@
   }
   var people = { at: 0, req: [], ok: [], err: '' };
   function accessCard() {
-    var h = '<section class="card" id="access"><h3>' + COACH + '</h3><p class="meta">Shelley opens the app on her own phone, goes to Settings and signs in with her email. Her request then shows here for you to approve. She can see everything and log sessions for you. Only you can change your levels.</p>';
+    var h = '<section class="card" id="access"><h3>' + COACH + '</h3><p class="meta">Shelley opens the app on her own phone, goes to Settings and signs in with her email. Her request then shows here for you to approve. She can see everything, log sessions for you and share your weekly summary. Only you can change your levels.</p>';
     if (people.err) { h += msg(people.err, 'warn'); }
     if (people.req.length) {
       h += '<h4>Waiting for you</h4><ul class="plain">' + people.req.map(function (r) { return '<li class="person"><span>' + esc(r.email || 'Unknown') + '</span><button class="btn slim" data-act="approve" data-uid="' + esc(r._id) + '">Approve as ' + COACH + '</button><button class="btn quiet slim" data-act="decline" data-uid="' + esc(r._id) + '">Decline</button></li>'; }).join('') + '</ul>';
