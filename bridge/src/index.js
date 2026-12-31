@@ -78,6 +78,11 @@ function ms(s) {
   const off = m[3] ? (m[3] === 'Z' ? 'Z' : m[3].replace(/^([+-]\d{2})(\d{2})$/, '$1:$2')) : 'Z';
   return Date.parse(m[1] + 'T' + (m[2].length === 5 ? m[2] + ':00' : m[2]) + off);
 }
+/* Sleep belongs to the day it ends. Anything that ends from 6 in the evening is the start of the next day's night. */
+function wakeDay(s) {
+  const d = dayOf(s);
+  return d && timeOf(s) >= '18:00:00' ? new Date(Date.parse(d + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : d;
+}
 function fin(v) { const n = Number(v); return isFinite(n) ? n : null; }
 function r2(n) { return Math.round(n * 100) / 100; }
 function qtyOf(v) { return v && typeof v === 'object' ? fin(v.qty) : fin(v); }
@@ -88,7 +93,7 @@ function gather(body) {
   const metrics = Array.isArray(data.metrics) ? data.metrics : [];
   const workouts = Array.isArray(data.workouts) ? data.workouts : [];
   const days = {};
-  const at = (d) => (days[d] = days[d] || { m: {}, seg: {}, w: {} });
+  const at = (d) => (days[d] = days[d] || { m: {}, seg: {}, w: {}, nights: [] });
   const result = { metrics: [], readings: 0, workouts: 0, days: 0, skipped: [] };
 
   for (const m of metrics) {
@@ -102,19 +107,19 @@ function gather(body) {
         if (r.startDate && r.endDate && r.value) {
           /* One stage at a time (not grouped): kept by its start date and time, so a night that crosses midnight stays in
              order and a second send of the same night changes nothing */
-          const d = dayOf(r.endDate), a = ms(r.startDate), b = ms(r.endDate);
+          const d = wakeDay(r.endDate), a = ms(r.startDate), b = ms(r.endDate);
           if (!d || !(b > a)) { continue; }
           at(d).seg[dayOf(r.startDate) + ' ' + timeOf(r.startDate)] = { v: String(r.value).toLowerCase().slice(0, 20), min: r2((b - a) / 60000), s: hhmm(r.startDate), e: hhmm(r.endDate) };
           result.readings++;
         } else {
-          /* The night as one row, in hours, against the morning it ended */
+          /* A night, or a piece of one, as one row, in hours, against the morning it ended */
           const end = r.sleepEnd || r.inBedEnd || r.date, start = r.sleepStart || r.inBedStart;
-          const d = dayOf(end);
+          const d = wakeDay(end);
           if (!d) { continue; }
           const h = (k) => { const v = fin(r[k]); return v != null && v > 0 ? Math.round(v * 60) : 0; };
-          const night = { asleep: h('asleep') || h('totalSleep') || (h('core') + h('deep') + h('rem')), core: h('core'), deep: h('deep'), rem: h('rem'), awake: h('awake'), inBed: h('inBed'), start: hhmm(start), end: hhmm(end) };
+          const night = { asleep: Math.max(h('asleep'), h('totalSleep'), h('core') + h('deep') + h('rem')), core: h('core'), deep: h('deep'), rem: h('rem'), awake: h('awake'), inBed: h('inBed'), start: hhmm(start), end: hhmm(end) };
           if (!night.asleep && !night.inBed) { result.skipped.push('sleep ' + d + ' (no totals)'); continue; }
-          at(d).sleep = night;
+          at(d).nights.push(night);
           result.readings++;
         }
       }
@@ -187,6 +192,46 @@ function gather(body) {
 /* Readings that are added up over the day; everything else is averaged */
 const TOTALS = /^(step_count|active_energy|basal_energy_burned|apple_exercise_time|apple_stand_hour|apple_stand_time|apple_move_time|flights_climbed|walking_running_distance|distance_\w+|wheelchair_distance|push_count|time_in_daylight|swimming_stroke_count|dietary_\w+|mindful_minutes|handwashing|toothbrushing)$/;
 
+/* Pieces of sleep for one day. The phone can send a night in several parts, or send it again in full, so pieces that do
+   not overlap are added together, and where two overlap only the longer one counts. Answers the pieces that count. */
+function sleepPieces(list) {
+  const at = (t, end) => { if (!t) { return null; } const m = Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)); return m >= 1080 || (end != null && m > end) ? m - 1440 : m; };
+  const out = [];
+  for (const n of list.slice().sort((a, b) => b.asleep - a.asleep || b.inBed - a.inBed)) {
+    const to = at(n.end), from = at(n.start, to);
+    const clash = out.some((o) => { const b = at(o.end), a = at(o.start, b); return to == null || from == null || a == null || b == null || (from < b && to > a); });
+    if (!clash) { out.push(n); }
+  }
+  return out.sort((a, b) => at(a.start, at(a.end)) - at(b.start, at(b.end)));
+}
+function sleepFromRows(rows) {
+  const list = sleepPieces(rows);
+  if (!list.length) { return null; }
+  const t = { asleep: 0, core: 0, deep: 0, rem: 0, awake: 0, inBed: 0 };
+  for (const n of list) { for (const k of Object.keys(t)) { t[k] += n[k] || 0; } }
+  t.start = list[0].start; t.end = list[list.length - 1].end;
+  return t;
+}
+/* Stage by stage. Two devices can record the same minutes, so time asleep is counted once however many say so. */
+function sleepFromStages(day, seg) {
+  const t = { asleep: 0, core: 0, deep: 0, rem: 0, awake: 0, inBed: 0 }, spans = [];
+  let first = null, last = null;
+  for (const k of Object.keys(seg).sort()) {
+    const g = seg[k];
+    if (k.slice(0, 10) === day && g.e >= '18:00') { continue; }   /* saved before evenings counted towards the next day */
+    const v = /core/.test(g.v) ? 'core' : /deep/.test(g.v) ? 'deep' : /rem/.test(g.v) ? 'rem' : /awake/.test(g.v) ? 'awake' : /bed/.test(g.v) ? 'inBed' : 'asleep';
+    t[v] += g.min;
+    if (v !== 'inBed' && v !== 'awake') {
+      const a = Date.parse(k.slice(0, 10) + 'T' + k.slice(11) + 'Z') / 60000;
+      spans.push([a, a + g.min]); first = first || g.s; last = g.e;
+    }
+  }
+  let asleep = 0, upTo = -Infinity;
+  for (const [a, b] of spans) { if (b > upTo) { asleep += b - Math.max(a, upTo); upTo = b; } }
+  if (!asleep && !t.inBed) { return null; }
+  return { asleep: Math.round(asleep), core: Math.round(t.core), deep: Math.round(t.deep), rem: Math.round(t.rem), awake: Math.round(t.awake), inBed: Math.round(t.inBed), start: first, end: last };
+}
+
 function summarise(day, detail) {
   const sum = { d: day, m: {} };
   for (const [name, box] of Object.entries(detail.m || {})) {
@@ -218,20 +263,10 @@ function summarise(day, detail) {
     }
     sum.hrH = hours.map((e) => (e.n ? Math.round(e.s / e.n) : null));
   }
-  /* Sleep: the night as one row if the app sent it so, else added up from the stages */
-  if (detail.sleep) { sum.sleep = detail.sleep; }
-  else if (detail.seg && Object.keys(detail.seg).length) {
-    const t = { asleep: 0, core: 0, deep: 0, rem: 0, awake: 0, inBed: 0 };
-    let first = null, last = null;
-    for (const k of Object.keys(detail.seg).sort()) {
-      const g = detail.seg[k];
-      const v = /core/.test(g.v) ? 'core' : /deep/.test(g.v) ? 'deep' : /rem/.test(g.v) ? 'rem' : /awake/.test(g.v) ? 'awake' : /bed/.test(g.v) ? 'inBed' : 'asleep';
-      t[v] += g.min;
-      if (v !== 'inBed' && v !== 'awake') { first = first || g.s; last = g.e; }
-    }
-    const night = { asleep: Math.round(t.asleep + t.core + t.deep + t.rem), core: Math.round(t.core), deep: Math.round(t.deep), rem: Math.round(t.rem), awake: Math.round(t.awake), inBed: Math.round(t.inBed), start: first, end: last };
-    sum.sleep = night;
-  }
+  /* Sleep: from whole rows or from the stages, whichever holds more of the night */
+  const rows = sleepFromRows(detail.nights || []), stages = sleepFromStages(day, detail.seg || {});
+  const night = rows && stages ? (stages.asleep > rows.asleep ? stages : rows) : rows || stages;
+  if (night) { sum.sleep = night; }
   const ws = Object.values(detail.w || {}).sort((a, b) => String(a.start).localeCompare(String(b.start)));
   if (ws.length) { sum.w = ws; }
   return sum;
@@ -247,7 +282,9 @@ function mergeDay(old, add) {
   }
   Object.assign(d.seg, add.seg);
   Object.assign(d.w, add.w);
-  if (add.sleep) { d.sleep = add.sleep; }
+  /* sleep: the single row kept by earlier versions of the bridge */
+  d.nights = sleepPieces((d.nights || (d.sleep ? [d.sleep] : [])).concat(add.nights));
+  delete d.sleep;
   return d;
 }
 

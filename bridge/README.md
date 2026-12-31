@@ -10,7 +10,8 @@ Everything Health Auto Export sends, as recorded:
 
 - every metric (heart rate, resting heart rate, heart rate variability, blood oxygen, breathing rate, steps,
   wheelchair pushes and distance, active and resting energy, exercise minutes, VO2 max, wrist temperature and the rest)
-- sleep, either the night in one row or stage by stage
+- sleep, either the night in one row, in several pieces, or stage by stage. Pieces are added together, and it counts
+  towards the day it ended (from 6 in the evening, the next day)
 - workouts, with every figure they carry, the heart rate through the workout (a point a minute) and the
   heart rate recovery after it
 

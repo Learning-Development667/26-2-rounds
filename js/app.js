@@ -4,7 +4,7 @@
    The plan comes from content/programme.js. Nothing here interprets health data. */
 (function () {
   'use strict';
-  var VERSION = '2.2.2';
+  var VERSION = '2.2.3';
   var P = window.PROGRAMME;
   var KEY = 'rounds262';
   var DKEY = KEY + '.v2', AUTHKEY = KEY + '.auth', SIGNKEY = KEY + '.signin';
@@ -521,7 +521,9 @@
       h += '<div class="wk"><p class="meta">Heart rate through the day, hour by hour</p>' + spark(day.hrH, 'Heart rate through the day, hour by hour. ' + day.hrH.map(function (v, i) { return v == null ? '' : i + ':00 ' + v; }).filter(String).join(', ')) + '</div>';
     }
     var keys = Object.keys(m).sort(function (a, b) { return hLabel(a).localeCompare(hLabel(b)); });
-    if (keys.length) { h += '<details class="nums" data-keep="vit"><summary>All ' + keys.length + ' readings</summary><dl class="kv">' + keys.map(function (k) { return '<div><dt>' + esc(hLabel(k)) + '</dt><dd>' + esc(hVal(k, m[k])) + '</dd></div>'; }).join('') + '</dl></details>'; }
+    var sl = day.sleep && day.sleep.asleep ? '<div><dt>Sleep</dt><dd>' + esc(hMins(Math.round(day.sleep.asleep)) + (day.sleep.start && day.sleep.end ? ', ' + day.sleep.start + ' to ' + day.sleep.end : '')) + '</dd></div>' +
+      [['deep', 'Deep sleep'], ['core', 'Core sleep'], ['rem', 'REM sleep'], ['awake', 'Awake in the night']].filter(function (x) { return day.sleep[x[0]] > 0; }).map(function (x) { return '<div><dt>' + x[1] + '</dt><dd>' + hMins(Math.round(day.sleep[x[0]])) + '</dd></div>'; }).join('') : '';
+    if (keys.length) { h += '<details class="nums" data-keep="vit"><summary>All readings</summary><dl class="kv">' + sl + keys.map(function (k) { return '<div><dt>' + esc(hLabel(k)) + '</dt><dd>' + esc(hVal(k, m[k])) + '</dd></div>'; }).join('') + '</dl></details>'; }
     return h + '<p class="meta small">As recorded.' + esc(lastIn()) + (iso === today() ? ' ' + esc(notLive) : '') + '</p></section>';
   }
 

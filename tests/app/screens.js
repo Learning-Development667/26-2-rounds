@@ -91,7 +91,7 @@ const { chromium, BARE, ok, end, phone, madeUpHealth } = require('./h.js');
       const r = await p.evaluate(() => axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }));
       r.violations.forEach((v) => viol.push([w, name, v.id, v.nodes[0].html.slice(0, 120)]));
       const m = await p.evaluate(() => ({ over: document.documentElement.scrollWidth > innerWidth, small: [...document.querySelectorAll('button, a.btn, .tabs a, .days a, summary, input:not([type=radio]), select, header a')].filter((e) => { const q = e.getBoundingClientRect(); return q.width && (q.height < 47.5 || q.width < 44); }).map((e) => e.outerHTML.slice(0, 80)) }));
-      if (w === 420 && name === 'today') { ok('S36 vitals and the watch workout show on the day', /Vitals/.test(await p.text()) && /Boxing/.test(await p.text()) && /highest 121 bpm/.test(await p.text())); }
+      if (w === 420 && name === 'today') { ok('S36 vitals and the watch workout show on the day', /Vitals/.test(await p.text()) && /Boxing/.test(await p.text()) && /highest 121 bpm/.test(await p.text())); ok('S36a the readings list gives the sleep times', /Sleep\s*6 h 30 m, 23:10 to 06:40/.test(await p.evaluate(() => document.querySelector('.vitals').textContent)), await p.evaluate(() => document.querySelector('.vitals').textContent)); }
       if (w === 420 && name === 'progress') { ok('S36b five vitals charts', await p.locator('[data-chart="rhr"], [data-chart="ox"], [data-chart="resp"], [data-chart="sleep"], [data-chart="hrv"]').count() === 5); }
       if (m.over) { wide.push([w, name]); }
       small.push(...m.small.map((s) => [w, name, s]));
