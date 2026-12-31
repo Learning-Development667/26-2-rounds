@@ -8,6 +8,7 @@ These drive the real app in a headless browser, against local copies of the site
 | `app/screens` | Every screen on one device, logging, levels, the fitness test, charts, layout at four widths, accessibility (axe, WCAG 2.2 AA) and touch sizes |
 | `app/pdf` | The weekly summary PDF: what is in it, that nothing private can be, the logo untouched, and no shadows or see-through parts |
 | `app/timer` | The punch bag round timer: rounds, rests, the tap counter, pausing, a locked phone, and what ends up in the form |
+| `app/signin` | Signing in to the home screen app: the emailed link opens the browser, is copied across, and the sign-in lasts after closing |
 | `app/sync` | Two devices kept in step, offline, removed logs, health readings, and the coach asking, being approved, logging and being removed |
 | `rules/rules` | The Firebase rules |
 | `bridge/bridge-test` | The Apple Health bridge, with made-up readings |

@@ -4,7 +4,7 @@
    The plan comes from content/programme.js. Nothing here interprets health data. */
 (function () {
   'use strict';
-  var VERSION = '2.3.0';
+  var VERSION = '2.3.1';
   var P = window.PROGRAMME;
   var KEY = 'rounds262';
   var DKEY = KEY + '.v2', AUTHKEY = KEY + '.auth', SIGNKEY = KEY + '.signin';
@@ -196,6 +196,7 @@
         var er = Array.isArray(data) ? (data[0] || {}).error : data && data.error, err = new Error('http ' + res.status);
         err.status = res.status;
         err.code = er ? String(er.status || er.message || '').split(/[ :]/)[0] : '';
+        err.why = er ? String(er.message || '').split(/[ :]/)[0] : '';
         throw err;
       });
     }, function () { clearTimeout(timer); var err = new Error('network'); err.net = true; throw err; });
@@ -237,7 +238,29 @@
   if (auth && !auth.role) { auth.role = auth.owner ? 'owner' : ''; }
   if (auth && auth.role === 'viewer') { auth.role = 'coach'; }
   var COACH = 'Coach Shelley';
-  function keepAuth() { lsSet(AUTHKEY, auth ? { uid: auth.uid, email: auth.email, refresh: auth.refresh, owner: auth.role === 'owner', role: auth.role || '' } : null); }
+  function keepAuth() {
+    var a = auth ? { uid: auth.uid, email: auth.email, refresh: auth.refresh, owner: auth.role === 'owner', role: auth.role || '' } : null;
+    lsSet(AUTHKEY, a); spare('readwrite', function (s) { return a ? s.put(a, 'auth') : s.delete('auth'); });
+  }
+  /* A second copy of the sign-in in the phone's other store, in case the first is lost when the app is closed */
+  function spare(mode, job) {
+    return new Promise(function (res) {
+      try {
+        var q = indexedDB.open('rounds262-signin', 1);
+        q.onupgradeneeded = function () { q.result.createObjectStore('s'); };
+        q.onerror = q.onblocked = function () { res(null); };
+        q.onsuccess = function () {
+          var db = q.result, r = null;
+          try { var t = db.transaction('s', mode); r = job(t.objectStore('s')); t.oncomplete = t.onabort = function () { db.close(); res(r && r.result || null); }; } catch (e) { db.close(); res(null); }
+        };
+      } catch (e) { res(null); }
+    });
+  }
+  function fromSpare() {
+    return spare('readonly', function (s) { return s.get('auth'); }).then(function (a) {
+      if (!auth && a && typeof a.refresh === 'string' && typeof a.uid === 'string') { auth = a; ui.signSent = false; keepAuth(); }
+    });
+  }
   function signedIn() { return !!(CFG && auth); }
   function role() { return signedIn() ? auth.role || '' : ''; }
   function isCoach() { return role() === 'coach'; }
@@ -259,7 +282,7 @@
       return who.id;
     }, function (e) {
       tokenWait = null;
-      if (!e.net && e.status >= 400 && e.status < 500 && e.status !== 429 && auth === who) { signOut(); note = { t: 'You have been signed out. Everything is still on this device. Sign in again to carry on syncing.', k: 'warn' }; render(); }
+      if (/^(TOKEN_EXPIRED|INVALID_REFRESH_TOKEN|USER_DISABLED|USER_NOT_FOUND)$/.test(e.why) && auth === who) {   /* a real refusal, not a passing fault */ signOut(); note = { t: 'You have been signed out. Everything is still on this device. Sign in again to carry on syncing.', k: 'warn' }; render(); }
       throw e;
     });
     return tokenWait;
@@ -269,8 +292,12 @@
     if (isCoach()) { wipe(); }   /* Mark's training does not stay on someone else's phone */
     auth = null; keepAuth(); syncState = 'idle';
   }
+  /* The app on an iPhone home screen and the browser keep separate sign-ins, and an emailed link always opens the browser.
+     So a link asked for in the home screen app says so, and the browser then hands it over instead of using it up. */
+  function onHome() { return navigator.standalone === true || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches); }
+  function askedFor() { var p = lsGet(SIGNKEY); return p && p.email && Date.now() - p.at < 6 * 3600000 ? p : null; }
   function sendLink(email) {
-    return http(idUrl('sendOobCode'), { method: 'POST', json: { requestType: 'EMAIL_SIGNIN', email: email, continueUrl: location.origin + location.pathname, canHandleCodeInApp: true } })
+    return http(idUrl('sendOobCode'), { method: 'POST', json: { requestType: 'EMAIL_SIGNIN', email: email, continueUrl: location.origin + location.pathname + (onHome() ? '?from=app' : ''), canHandleCodeInApp: true } })
       .then(function () { lsSet(SIGNKEY, { email: email, at: Date.now() }); });
   }
   function finishLink(email, code) {
@@ -313,7 +340,7 @@
     return '';
   }
   function signErr(e) {
-    var c = e && e.code || '';
+    var c = e && (/^[A-Z_]+$/.test(e.why) ? e.why : e.code) || '';
     if (e && e.net) { return 'No connection just now. Try again when you are online.'; }
     if (c === 'INVALID_EMAIL' || c === 'MISSING_EMAIL') { return 'That email address does not look right, or it is not the one the link was sent to.'; }
     if (c === 'INVALID_OOB_CODE' || c === 'EXPIRED_OOB_CODE') { return 'That link has been used already or is too old. Send yourself a new one.'; }
@@ -401,7 +428,7 @@
   }
 
   /* ---------------- Screen state ---------------- */
-  var ui = { pick: {}, adjust: {}, confirmDel: '', openWeek: 0, signEmail: '', signSent: false, signErr: '', codeWait: '' };
+  var ui = { pick: {}, adjust: {}, confirmDel: '', openWeek: 0, signEmail: (askedFor() || {}).email || '', signSent: !auth && !!askedFor(), signErr: '', codeWait: '', hand: '' };
   var note = null;   /* { t, k } a message shown once at the top of the next screen */
   function route() {
     var h = location.hash.replace(/^#\/?/, ''), m;
@@ -536,6 +563,7 @@
       '<div class="daytitle"><h2 tabindex="-1" id="page-h">' + (iso === t ? 'Today' : esc(longDate(iso))) + '</h2><p class="sub">' + (iso === t ? esc(longDate(iso)) + ' · ' : '') + weekLine(iso) + '</p></div>' +
       '<a class="btn icon-only" href="#/day/' + addDays(iso, 1) + '" aria-label="Next day, ' + esc(longDate(addDays(iso, 1))) + '">' + icon('right') + '</a></div>';
     h += nav + (isCoach() ? '<p class="coach">' + COACH + '</p>' : '') + noteHtml();
+    if (CFG && !auth && iso === t) { h += '<p class="msg warn">Signed out ' + (onHome() ? 'in this app' : 'in this browser') + '. What you log stays here until you <a href="#/settings">sign in</a>.</p>'; }
     h += runHtml(iso);
     if (iso !== t) { h += '<p class="back-today"><a href="#/today">Back to today</a></p>'; }
     if (iso === t && dow(t) === 6 && !readOnly() && summaryWeeks().indexOf(weekNo(t)) >= 0) { h += '<p class="back-today"><a href="#/progress">Share this week\'s summary</a></p>'; }
@@ -1023,7 +1051,7 @@
   /* ---------------- Settings ---------------- */
   function viewSettings() {
     var h = '<h2 tabindex="-1" id="page-h">Settings</h2>' + noteHtml();
-    h += '<section class="card"><h3>Sign-in and sync</h3>';
+    h += handHtml() + '<section class="card"><h3>Sign-in and sync</h3>';
     if (!CFG) {
       h += '<p><strong>Not connected yet.</strong> The app needs a signal for a moment before you can sign in. It keeps trying by itself.</p><p class="meta">Anything you log is safe on this device and will sync later.</p><button class="btn quiet" data-act="connect">Try again</button>';
     } else if (!signedIn()) {
@@ -1070,6 +1098,11 @@
       return '<form novalidate data-form="finish"><div class="field"><label for="em2">Your email address, to finish signing in</label><input id="em2" name="email" type="email" autocomplete="email" required></div>' +
         (ui.signErr ? msg(ui.signErr, 'warn') : '') + '<button class="btn primary" type="submit">Finish signing in</button></form>';
     }
+    if (ui.signSent && onHome()) { return msg('We\'ve emailed a link to ' + ui.signEmail + '.', 'ok') +
+      '<ol class="steps"><li>Open the email and tap the link. It opens in your browser.</li><li>There, tap <strong>Copy sign-in link</strong>.</li><li>Come back here and tap the button below. If your phone asks, tap <strong>Paste</strong>.</li></ol>' +
+      '<form novalidate data-form="paste"><button class="btn primary" type="button" data-act="paste-in">Paste and sign in</button>' + (ui.signErr ? msg(ui.signErr, 'warn') : '') +
+      '<div class="field"><label for="lnk">Or paste the link here yourself</label><input id="lnk" name="link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
+      '<div class="row"><button class="btn quiet" type="submit">Sign in with this link</button><button class="btn quiet" type="button" data-act="sign-again">Send a new link</button></div></form>'; }
     if (ui.signSent) { return msg('Check your email for the sign-in link.', 'ok') +
       '<p><strong>In a browser:</strong> open the link on this device.</p><p><strong>In the app on your home screen:</strong> don\'t open the link. Press and hold it in the email, choose Copy Link, then paste it here.</p>' +
       '<form novalidate data-form="paste"><div class="field"><label for="lnk">Sign-in link</label><input id="lnk" name="link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
@@ -1165,7 +1198,18 @@
     sync: function () { healthNow = true; syncState = 'busy'; paintSync(); syncNow(); },
     signout: function () { signOut(); note = { t: 'Signed out. Everything stays on this device.', k: 'ok' }; render(true); },
     recheck: function () { checkRole().then(function () { if (inSync()) { syncNow(); loadPeople(); } render(true); }, function () { note = { t: 'Could not check just now. Try again in a minute.', k: 'warn' }; render(true); }); },
-    'sign-again': function () { ui.signSent = false; ui.signErr = ''; render(true); },
+    'paste-in': function (b) {
+      var f = b.form, box = f.elements.link;
+      if (!navigator.clipboard || !navigator.clipboard.readText) { box.focus(); return; }
+      navigator.clipboard.readText().then(function (t) { box.value = t; FORMS.paste(f); }, function () { ui.signErr = 'The phone did not allow that. Press and hold in the box below, choose Paste, then tap Sign in with this link.'; render(true); });
+    },
+    'hand-copy': function () {
+      var box = document.getElementById('hand-t'), good = function () { note = { t: 'Copied. Now open 26.2 Rounds from your home screen, tap the gear, then Paste and sign in.', k: 'ok' }; say(note.t); render(true); };
+      var hard = function () { box.focus(); box.select(); var done = false; try { done = document.execCommand('copy'); } catch (e) { done = false; } if (done) { good(); } else { say('Press and hold the link to copy it.'); } };
+      if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(box.value).then(good, hard); } else { hard(); }
+    },
+    'hand-here': function () { ui.codeWait = ui.hand; ui.hand = ''; render(true); },
+    'sign-again': function () { lsSet(SIGNKEY, null); ui.signSent = false; ui.signErr = ''; render(true); },
     people: function () { loadPeople(); },
     approve: function (b) { accessChange(b.dataset.uid, 'approve'); },
     decline: function (b) { accessChange(b.dataset.uid, 'decline'); },
@@ -1288,8 +1332,16 @@
     input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', p.id);
     input.insertAdjacentElement('afterend', p); input.focus(); say(text);
   }
+  /* In the browser, holding a link that was asked for in the home screen app */
+  function handHtml() {
+    if (!ui.hand) { return ''; }
+    return '<section class="card" id="hand"><h3>Nearly there</h3><p>To sign in to the 26.2 Rounds app on your home screen:</p><ol class="steps"><li><button class="btn primary" data-act="hand-copy">Copy sign-in link</button></li><li>Open <strong>26.2 Rounds</strong> from your home screen.</li><li>Tap the gear, then <strong>Paste and sign in</strong>.</li></ol>' +
+      '<div class="field"><label for="hand-t">The link, if the button does not work</label><input id="hand-t" type="text" readonly value="' + esc(location.origin + location.pathname + '?oobCode=' + ui.hand) + '"></div>' +
+      '<p class="meta">Each link works once, so don\'t use it here if you want it in the app.</p>' + (signedIn() ? '' : '<button class="btn quiet" data-act="hand-here">Sign in to this browser instead</button>') + '</section>';
+  }
   function afterSignIn(r) {
-    ui.codeWait = ''; ui.signSent = false; ui.signErr = '';
+    if (navigator.storage && navigator.storage.persist) { navigator.storage.persist().catch(function () { /* the phone decides */ }); }
+    ui.hand = ''; ui.codeWait = ''; ui.signSent = false; ui.signErr = '';
     note = { t: r === 'owner' ? 'Signed in. Your training will now sync.' : r === 'coach' ? 'Signed in as ' + COACH + '. You can now see and log Mark\'s training.' : 'Signed in. Mark needs to approve you before you can see his training.', k: 'ok' };
     if (r === 'owner' || r === 'coach') { syncNow(); loadPeople(); }
     location.hash = '#/settings'; render(true);
@@ -1331,12 +1383,18 @@
   function startFirebase() {
     var code = codeFrom(location.search) || codeFrom(location.hash);
     if (code) {
+      var forApp = /[?&]from=app\b/.test(location.search) && !onHome();
       history.replaceState(null, '', location.pathname + '#/settings');
-      var pend = lsGet(SIGNKEY);
-      if (pend && pend.email) { finishLink(pend.email, code).then(afterSignIn, function (e) { ui.signErr = signErr(e); ui.codeWait = code; render(true); }); }
-      else { ui.codeWait = code; render(true); }
+      var pend = askedFor();
+      if (onHome() && !pend) { ui.codeWait = code; render(true); return; }
+      if (forApp || !pend) { ui.hand = code; render(true); startSync(); return; }
+      finishLink(pend.email, code).then(afterSignIn, function (e) { ui.signErr = signErr(e); ui.codeWait = code; render(true); });
       return;
     }
+    if (ui.signSent && onHome() && !location.hash) { location.hash = '#/settings'; }
+    if (auth) { startSync(); } else { fromSpare().then(startSync); }
+  }
+  function startSync() {
     if (signedIn()) {
       var go = inSync() ? Promise.resolve(role()) : checkRole();
       go.then(function (r) { if (r === 'owner' || r === 'coach') { syncNow(); } softRender(); }, softRender);
