@@ -1,0 +1,33 @@
+/* The Firestore rules: Mark writes, people he has approved read, everyone else gets nothing. */
+const L = require('../kit/lib.js');
+const PID = 'demo-rounds', FS = L.docs(PID);
+let bad = 0, n = 0;
+const ok = (name, c, x) => { n++; if (!c) { bad++; } console.log((c ? 'ok   ' : 'FAIL ') + name + (c ? '' : ' ' + JSON.stringify(x))); };
+const go = async (method, path, who, fields) => (await fetch(FS + '/' + path, { method, headers: Object.assign({ 'Content-Type': 'application/json' }, who ? { Authorization: 'Bearer ' + who.idToken } : {}), body: fields ? JSON.stringify({ fields }) : undefined })).status;
+const list = async (coll, who) => { const r = await fetch(FS + ':runQuery', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, who ? { Authorization: 'Bearer ' + who.idToken } : {}), body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], limit: 20 } }) }); return r.status; };
+const S = (v) => ({ stringValue: v }), I = (v) => ({ integerValue: String(v) });
+(async () => {
+  await L.clear(PID);
+  const mark = await L.signIn(L.OWNER_EMAIL), sh = await L.signIn('viewer@example.com'), x = await L.signIn('stranger@example.com');
+  ok('R1 the owner can write', await go('PATCH', 'private/training', mark, { data: S('{}'), at: I(1) }) === 200);
+  ok('R2 the owner can read', await go('GET', 'private/training', mark) === 200);
+  ok('R3 signed out cannot read', await go('GET', 'private/training', null) === 403);
+  ok('R4 not approved cannot read', await go('GET', 'private/training', sh) === 403);
+  const ask = (who, uid, f) => go('PATCH', 'requests/' + uid + '?currentDocument.exists=false', who, f);
+  ok('R5 cannot ask as someone else', await ask(sh, x.uid, { email: S('viewer@example.com'), at: I(1) }) === 403);
+  ok('R6 cannot ask with a false email', await ask(sh, sh.uid, { email: S('mark@example.com'), at: I(1) }) === 403);
+  ok('R7 cannot add other things to a request', await ask(sh, sh.uid, { email: S('viewer@example.com'), at: I(1), role: S('owner') }) === 403);
+  ok('R8 can ask to be approved', await ask(sh, sh.uid, { email: S('viewer@example.com'), at: I(1) }) === 200);
+  ok('R9 asking alone gives nothing', await go('GET', 'private/training', sh) === 403);
+  ok('R10 cannot approve yourself', await go('PATCH', 'access/' + sh.uid, sh, { email: S('viewer@example.com'), at: I(1) }) === 403);
+  ok('R11 only the owner lists requests', await list('requests', mark) === 200 && await list('requests', sh) === 403 && await list('requests', null) === 403);
+  ok('R12 the owner approves', await go('PATCH', 'access/' + sh.uid, mark, { email: S('viewer@example.com'), at: I(1) }) === 200);
+  ok('R13 approved can read training and health', await go('GET', 'private/training', sh) === 200 && await go('GET', 'private/state/health/2027-01-04', sh) === 404);
+  ok('R14 approved still cannot write', await go('PATCH', 'private/training', sh, { data: S('x') }) === 403 && await go('DELETE', 'private/training', sh) === 403);
+  ok('R15 approved cannot see or change the access list', await list('access', sh) === 403 && await go('PATCH', 'access/' + x.uid, sh, { at: I(1) }) === 403);
+  ok('R16 someone else is still shut out', await go('GET', 'private/training', x) === 403);
+  ok('R17 removed means shut out again', await go('DELETE', 'access/' + sh.uid, mark) === 200 && await go('GET', 'private/training', sh) === 403);
+  ok('R18 the old public pages are closed', await go('GET', 'public_progress/now', null) === 403 && await list('comments', null) === 403 && await list('public_updates', x) === 403);
+  await L.clear(PID);
+  console.log('\n' + (n - bad) + ' of ' + n + ' passed'); process.exit(bad ? 1 : 0);
+})().catch((e) => { console.log('CRASH', e); process.exit(1); });

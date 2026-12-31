@@ -15,7 +15,5 @@ module.exports = {
   ROOT, TESTS, WORK, work,
   REPO_RULES: path.join(ROOT, 'firestore.rules'),
   RULES_OUT: path.join(WORK, 'firestore.rules'),
-  /* Chart.js from npm is byte for byte the file the app loads from jsDelivr, so its integrity hash matches */
-  CHART: path.join(TESTS, 'node_modules', 'chart.js', 'dist', 'chart.umd.min.js'),
   AXE: path.join(TESTS, 'node_modules', 'axe-core', 'axe.min.js')
 };

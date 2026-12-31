@@ -1,0 +1,907 @@
+/* 26.2 Rounds v2: Mark's training app for the Manchester Marathon, 18 April 2027.
+   One person trains (Mark); one person can look (Shelley, once Mark approves her).
+   Works on this device with no sign-in. Signing in keeps Mark's phone and Mac in step through Firebase.
+   The plan comes from content/programme.js. Nothing here interprets health data. */
+(function () {
+  'use strict';
+  var VERSION = '2.0.0';
+  var P = window.PROGRAMME;
+  var KEY = 'rounds262';
+  var DKEY = KEY + '.v2', AUTHKEY = KEY + '.auth', SIGNKEY = KEY + '.signin';
+  var main = document.getElementById('main'), live = document.getElementById('live');
+
+  /* ---------------- Small helpers ---------------- */
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]; }); }
+  function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function lsGet(k) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+  function lsSet(k, v) { try { if (v == null) { localStorage.removeItem(k); } else { localStorage.setItem(k, JSON.stringify(v)); } return true; } catch (e) { return false; } }
+  function pad(n) { return n < 10 ? '0' + n : String(n); }
+  function isoOf(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function parse(iso) { var p = iso.split('-'); return new Date(+p[0], +p[1] - 1, +p[2], 12); }
+  function addDays(iso, n) { var d = parse(iso); d.setDate(d.getDate() + n); return isoOf(d); }
+  function diff(a, b) { return Math.round((parse(b) - parse(a)) / 864e5); }
+  function today() { return isoOf(new Date()); }
+  function isIso(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
+  function dow(iso) { return (parse(iso).getDay() + 6) % 7; }
+  function mondayOf(iso) { return addDays(iso, -dow(iso)); }
+  function weekNo(iso) { var n = diff(P.start, iso); return n < 0 ? 0 : Math.floor(n / 7) + 1; }
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  function longDate(iso) { var d = parse(iso); return P.dayNames[dow(iso)] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()]; }
+  function shortDate(iso) { var d = parse(iso); return P.dayNames[dow(iso)].slice(0, 3) + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()].slice(0, 3); }
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
+  function newId() {
+    var abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', out = '', r = new Uint8Array(20), i;
+    crypto.getRandomValues(r);
+    for (i = 0; i < 20; i++) { out += abc.charAt(r[i] % 62); }
+    return out;
+  }
+  function num(v, lo, hi) { var n = parseFloat(String(v).replace(',', '.')); return isFinite(n) && n >= lo && n <= hi ? Math.round(n * 10) / 10 : null; }
+  function say(t) { live.textContent = ''; setTimeout(function () { live.textContent = t; }, 50); }
+  /* The same text for the same data, whatever order the keys were added in */
+  function canon(v) {
+    if (Array.isArray(v)) { return '[' + v.map(canon).join(',') + ']'; }
+    if (v && typeof v === 'object') { return '{' + Object.keys(v).sort().map(function (k) { return JSON.stringify(k) + ':' + canon(v[k]); }).join(',') + '}'; }
+    return JSON.stringify(v);
+  }
+
+  /* ---------------- Mark's data ----------------
+     log:  one entry per session done or skipped, keyed "date|session"
+     lv:   the level of each track, with when it was set
+     hist: every level change, keyed by a random id
+     Each piece carries t (when it changed) so two devices merge without losing anything. */
+  function blank() { return { v: 2, log: {}, lv: {}, hist: {} }; }
+  function clean(d) {
+    var out = blank();
+    if (!d || typeof d !== 'object') { return out; }
+    Object.keys(d.log || {}).forEach(function (k) { var e = d.log[k]; if (e && typeof e === 'object' && isIso(e.iso) && typeof e.sid === 'string' && typeof e.t === 'number') { e.min = +e.min || 0; e.lv = e.lv == null ? null : +e.lv || null; if (e.rounds && !Array.isArray(e.rounds)) { delete e.rounds; } out.log[k] = e; } });
+    Object.keys(d.lv || {}).forEach(function (k) { var l = d.lv[k]; if (own(P.tracks, k) && l && typeof l.n === 'number' && l.n >= 1 && l.n <= P.maxLevel) { out.lv[k] = { n: l.n, t: +l.t || 0 }; } });
+    Object.keys(d.hist || {}).forEach(function (k) { var h = d.hist[k]; if (h && own(P.tracks, h.track) && typeof h.t === 'number') { out.hist[k] = h; } });
+    return out;
+  }
+  function merge(a, b) {
+    var out = blank();
+    [a, b].forEach(function (d) {
+      Object.keys(d.log).forEach(function (k) { if (!out.log[k] || d.log[k].t > out.log[k].t) { out.log[k] = d.log[k]; } });
+      Object.keys(d.lv).forEach(function (k) { if (!out.lv[k] || d.lv[k].t > out.lv[k].t) { out.lv[k] = d.lv[k]; } });
+      Object.keys(d.hist).forEach(function (k) { out.hist[k] = d.hist[k]; });
+    });
+    return out;
+  }
+  var D = clean(lsGet(DKEY));
+  /* The time of a change: always later than anything already saved, even if another device's clock runs ahead */
+  function stamp() {
+    var t = Date.now();
+    Object.keys(D.log).forEach(function (k) { t = Math.max(t, D.log[k].t + 1); });
+    Object.keys(D.lv).forEach(function (k) { t = Math.max(t, D.lv[k].t + 1); });
+    return t;
+  }
+  function save() { lsSet(DKEY, D); }
+  function changed() { save(); syncSoon(); }
+
+  function level(track) { return (D.lv[track] && D.lv[track].n) || 1; }
+  function levels() { var o = {}; Object.keys(P.tracks).forEach(function (t) { o[t] = level(t); }); return o; }
+  function entries() { return Object.keys(D.log).map(function (k) { return D.log[k]; }).filter(function (e) { return !e.del; }); }
+  function entry(iso, sid) { var e = D.log[iso + '|' + sid]; return e && !e.del ? e : null; }
+  function dayEntries(iso) { return entries().filter(function (e) { return e.iso === iso; }).sort(function (a, b) { return a.t - b.t; }); }
+  function putEntry(e) { e.t = stamp(); D.log[e.iso + '|' + e.sid] = e; changed(); }
+  function lastKg(exId) {
+    var best = null;
+    entries().forEach(function (e) { var x = e.ex && e.ex[exId]; if (x && x.kg != null && (!best || e.iso > best.iso || e.iso === best.iso && e.t > best.t)) { best = { iso: e.iso, t: e.t, kg: x.kg }; } });
+    if (best) { return best.kg; }
+    if (exId === 'benchPress') { var b = latestTest(); if (b && b.test && b.test.bench != null) { return b.test.bench; } }
+    return P.exercises[exId].kg || null;
+  }
+  function tests() { return entries().filter(function (e) { return e.sid === 'test' && e.test; }).sort(function (a, b) { return a.iso < b.iso ? -1 : 1; }); }
+  function latestTest() { var t = tests(); return t[t.length - 1] || null; }
+
+  /* ---------------- The plan for a day ---------------- */
+  function dayPlan(iso) {
+    if (iso < P.start) { return { kind: 'before' }; }
+    if (iso > P.race) { return { kind: 'after' }; }
+    var w = weekNo(iso), d = dow(iso), sid = (w === P.weeks ? P.taperWeek : P.week)[d];
+    if (d === 0 && P.testWeeks.indexOf(w) >= 0) { sid = 'test'; }
+    if (sid === 'rest') { return { kind: 'rest', w: w }; }
+    return { kind: sid === 'light' ? 'light' : sid === 'race' ? 'race' : 'session', sid: sid, w: w };
+  }
+  function phaseOf(w) { for (var i = 0; i < P.phases.length; i++) { if (w >= P.phases[i].from && w <= P.phases[i].to) { return P.phases[i]; } } return null; }
+  function trackOf(sid) { return sid === 'walkShort' || sid === 'walkLong' ? 'walk' : own(P.tracks, sid) ? sid : null; }
+  function sessionName(sid) { var s = P.session(sid, levels(), 1); return s ? s.title : sid; }
+  /* The main sessions planned in a week, and whether each is done somewhere in that week */
+  function weekSessions(w) {
+    var mon = addDays(P.start, (w - 1) * 7), out = [];
+    for (var i = 0; i < 7; i++) {
+      var iso = addDays(mon, i), p = dayPlan(iso);
+      if (p.kind === 'session') { out.push({ iso: iso, sid: p.sid, extra: !!P.session(p.sid, {}, w).optional, done: doneInWeek(w, p.sid) }); }
+    }
+    return out;
+  }
+  /* Optional sessions never count against Mark: they show as extras when he does them */
+  function weekCount(w) {
+    var ws = weekSessions(w), must = ws.filter(function (x) { return !x.extra; });
+    return { of: must.length, done: must.filter(function (x) { return x.done; }).length, extra: ws.filter(function (x) { return x.extra && x.done; }).length };
+  }
+  function doneInWeek(w, sid) {
+    var hit = null;
+    entries().forEach(function (e) { if (e.sid === sid && e.st === 'done' && weekNo(e.iso) === w && (!hit || e.iso < hit.iso)) { hit = e; } });
+    return hit;
+  }
+
+  /* ---------------- Levels: Up the effort / Ease off ---------------- */
+  function lastChange(track) {
+    var last = null;
+    Object.keys(D.hist).forEach(function (k) { var h = D.hist[k]; if (h.track === track && (!last || h.t > last.t)) { last = h; } });
+    return last;
+  }
+  /* Heart and lung tracks go up at most once a calendar week (Monday to Sunday) */
+  function upBlocked(track) {
+    if (level(track) >= P.maxLevel) { return 'This is already the top level.'; }
+    if (!P.tracks[track].cv) { return ''; }
+    var mon = mondayOf(today()), up = Object.keys(D.hist).some(function (k) { var h = D.hist[k]; return h.track === track && h.to > h.from && h.iso >= mon; });
+    return up ? 'Heart and lung work goes up one level a week at most. You can go up again from Monday.' : '';
+  }
+  function setLevel(track, to) {
+    var from = level(track);
+    to = Math.max(1, Math.min(P.maxLevel, to));
+    if (to === from) { return false; }
+    var id = newId(), t = stamp();
+    D.hist[id] = { id: id, track: track, from: from, to: to, iso: today(), t: t };
+    D.lv[track] = { n: to, t: t };
+    changed();
+    return true;
+  }
+  /* A suggestion only. The level never changes unless Mark taps the button. */
+  function suggestion(track) {
+    if (!track) { return null; }
+    var lc = lastChange(track), since = lc ? lc.t : 0;
+    var list = entries().filter(function (e) { return trackOf(e.sid) === track && e.st === 'done' && e.feel && e.t > since; })
+      .sort(function (a, b) { return a.iso === b.iso ? a.t - b.t : a.iso < b.iso ? -1 : 1; });
+    var n = list.length;
+    if (!n) { return null; }
+    if (list[n - 1].feel === 'hard' && level(track) > 1) { return 'down'; }
+    if (n >= 2 && list[n - 1].feel === 'easy' && list[n - 2].feel === 'easy' && level(track) < P.maxLevel) { return 'up'; }
+    return null;
+  }
+  function levelText(track, n) {
+    if (track === 'bag') { var b = P.bagLevels[n]; return b.rounds + ' rounds of ' + b.mins + ' minutes'; }
+    if (track === 'walk') { return 'Tuesday ' + P.walkMins('walkShort', n) + ' min, Sunday ' + P.walkMins('walkLong', n) + ' min'; }
+    var s = P.strengthLevels[n];
+    return s.rounds + ' rounds' + (s.step ? ', ' + plural(s.step * 2, 'more rep') + ' on each exercise' : ', starting reps');
+  }
+
+  /* ---------------- Firebase (only when js/config.js is there) ---------------- */
+  var CFG = null;
+  function readConfig() {
+    var c = window.ROUNDS_CONFIG, f = c && typeof c === 'object' ? c.firebase : null;
+    if (!f || typeof f !== 'object') { return null; }
+    var key = typeof f.apiKey === 'string' ? f.apiKey.trim() : '', pid = typeof f.projectId === 'string' ? f.projectId.trim() : '';
+    if (!/^[A-Za-z0-9_-]{20,80}$/.test(key) || !/^[a-z][a-z0-9-]{3,40}$/.test(pid)) { return null; }
+    var out = { key: key, pid: pid, emu: null }, em = c.emulator, local = /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/;
+    if (em && /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && local.test(em.firestore) && local.test(em.auth)) { out.emu = em; }
+    return out;
+  }
+  function http(url, o) {
+    o = o || {};
+    var init = { method: o.method || 'GET', headers: {}, cache: 'no-store', credentials: 'omit' };
+    if (o.json !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(o.json); }
+    if (o.form !== undefined) { init.headers['Content-Type'] = 'application/x-www-form-urlencoded'; init.body = o.form; }
+    if (o.token) { init.headers.Authorization = 'Bearer ' + o.token; }
+    var ctl = new AbortController(), timer = setTimeout(function () { ctl.abort(); }, 20000);
+    init.signal = ctl.signal;
+    return fetch(url, init).then(function (res) {
+      return res.text().then(function (txt) {
+        clearTimeout(timer);
+        var data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
+        if (res.ok) { return data; }
+        var er = Array.isArray(data) ? (data[0] || {}).error : data && data.error, err = new Error('http ' + res.status);
+        err.status = res.status;
+        err.code = er ? String(er.status || er.message || '').split(/[ :]/)[0] : '';
+        throw err;
+      });
+    }, function () { clearTimeout(timer); var err = new Error('network'); err.net = true; throw err; });
+  }
+  function fsRoot() { return 'projects/' + CFG.pid + '/databases/(default)/documents'; }
+  function fsUrl(tail) { return (CFG.emu ? CFG.emu.firestore : 'https://firestore.googleapis.com') + '/v1/' + fsRoot() + tail; }
+  function idUrl(m) { return (CFG.emu ? CFG.emu.auth + '/identitytoolkit.googleapis.com' : 'https://identitytoolkit.googleapis.com') + '/v1/accounts:' + m + '?key=' + encodeURIComponent(CFG.key); }
+  function tokUrl() { return (CFG.emu ? CFG.emu.auth + '/securetoken.googleapis.com' : 'https://securetoken.googleapis.com') + '/v1/token?key=' + encodeURIComponent(CFG.key); }
+  function fv(v) {
+    if (typeof v === 'string') { return { stringValue: v }; }
+    if (typeof v === 'number') { return { integerValue: String(Math.round(v)) }; }
+    return { nullValue: null };
+  }
+  function docOut(d) {
+    var o = { _id: String(d.name || '').split('/').pop() }, f = d.fields || {};
+    Object.keys(f).forEach(function (k) { var x = f[k]; o[k] = own(x, 'stringValue') ? x.stringValue : own(x, 'integerValue') ? +x.integerValue : null; });
+    return o;
+  }
+  function fsGet(path, tok) { return http(fsUrl('/' + path), { token: tok }).then(docOut, function (e) { if (e.status === 404) { return null; } throw e; }); }
+  function fsSet(path, o, tok, createOnly) {
+    var f = {};
+    Object.keys(o).forEach(function (k) { f[k] = fv(o[k]); });
+    return http(fsUrl('/' + path + (createOnly ? '?currentDocument.exists=false' : '')), { method: 'PATCH', json: { fields: f }, token: tok });
+  }
+  function fsDel(path, tok) { return http(fsUrl('/' + path), { method: 'DELETE', token: tok }); }
+  function fsList(coll, tok) {
+    var q = { structuredQuery: { from: [{ collectionId: coll }], limit: 20 } };
+    return http(fsUrl(':runQuery'), { method: 'POST', json: q, token: tok }).then(function (rows) {
+      return (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.document; }).map(function (r) { return docOut(r.document); });
+    });
+  }
+
+  /* ---------------- Sign-in: an emailed link, no password ----------------
+     role: owner (Mark: Firebase lets him write), viewer (approved by Mark, can only look), pending (waiting for approval) */
+  var auth = lsGet(AUTHKEY);
+  if (!auth || typeof auth.refresh !== 'string' || typeof auth.uid !== 'string') { auth = null; }
+  if (auth && !auth.role) { auth.role = auth.owner ? 'owner' : ''; }
+  function keepAuth() { lsSet(AUTHKEY, auth ? { uid: auth.uid, email: auth.email, refresh: auth.refresh, owner: auth.role === 'owner', role: auth.role || '' } : null); }
+  function signedIn() { return !!(CFG && auth); }
+  function role() { return signedIn() ? auth.role || '' : ''; }
+  /* Mark can always log on this device. Only someone signed in as a viewer is read-only. */
+  function readOnly() { return role() === 'viewer' || role() === 'pending'; }
+  var tokenWait = null;
+  function getToken() {
+    if (!signedIn()) { return Promise.reject(new Error('signed out')); }
+    if (auth.id && auth.exp - 60000 > Date.now()) { return Promise.resolve(auth.id); }
+    if (tokenWait) { return tokenWait; }
+    var who = auth;
+    tokenWait = http(tokUrl(), { method: 'POST', form: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(who.refresh) }).then(function (d) {
+      tokenWait = null;
+      if (auth !== who) { throw new Error('signed out'); }
+      who.id = d.id_token; who.exp = Date.now() + (+d.expires_in || 3600) * 1000;
+      if (d.refresh_token) { who.refresh = d.refresh_token; }
+      keepAuth();
+      return who.id;
+    }, function (e) {
+      tokenWait = null;
+      if (!e.net && e.status >= 400 && e.status < 500 && e.status !== 429 && auth === who) { signOut(); note = { t: 'You have been signed out. Everything is still on this device. Sign in again to carry on syncing.', k: 'warn' }; render(); }
+      throw e;
+    });
+    return tokenWait;
+  }
+  function signOut() {
+    if (role() === 'viewer') { D = blank(); save(); }   /* Mark's training does not stay on someone else's phone */
+    auth = null; keepAuth(); syncState = 'idle';
+  }
+  function sendLink(email) {
+    return http(idUrl('sendOobCode'), { method: 'POST', json: { requestType: 'EMAIL_SIGNIN', email: email, continueUrl: location.origin + location.pathname, canHandleCodeInApp: true } })
+      .then(function () { lsSet(SIGNKEY, { email: email, at: Date.now() }); });
+  }
+  function finishLink(email, code) {
+    return http(idUrl('signInWithEmailLink'), { method: 'POST', json: { email: email, oobCode: code } }).then(function (d) {
+      if (!d || !d.refreshToken || !d.localId) { throw new Error('sign-in'); }
+      auth = { uid: String(d.localId), email: String(d.email || email), refresh: String(d.refreshToken), id: d.idToken, exp: Date.now() + (+d.expiresIn || 3600) * 1000, role: '' };
+      keepAuth(); lsSet(SIGNKEY, null);
+      return checkRole();
+    });
+  }
+  /* Firebase decides who is who, from its rules: an approved viewer has an access record; Mark can read the private data without one */
+  function checkRole() {
+    return getToken().then(function (tok) {
+      return fsGet('access/' + auth.uid, tok).catch(function (e) { if (e.status === 403) { return null; } throw e; }).then(function (a) {
+        if (a) { return 'viewer'; }
+        return fsGet('private/training', tok).then(function () { return 'owner'; }, function (e) { if (e.status === 403) { return 'pending'; } throw e; });
+      }).then(function (r) {
+        if (!auth) { return r; }
+        auth.role = r; keepAuth();
+        if (r === 'pending') { return askAccess(tok).then(function () { return r; }); }
+        return r;
+      });
+    });
+  }
+  var accessAsked = '';   /* '', sent, rules (Firebase rules need updating first) */
+  function askAccess(tok) {
+    return fsSet('requests/' + auth.uid, { email: auth.email, at: Date.now() }, tok, true).then(function () { accessAsked = 'sent'; }, function (e) {
+      accessAsked = e.status === 409 || e.status === 400 && e.code === 'FAILED_PRECONDITION' ? 'sent' : e.status === 403 ? 'rules' : '';
+    });
+  }
+  function codeFrom(text) {
+    var t = String(text || ''), m, i;
+    for (i = 0; i < 3; i++) {
+      m = /[?&]oobCode=([A-Za-z0-9_-]{10,400})/.exec(t);
+      if (m) { return m[1]; }
+      try { t = decodeURIComponent(t); } catch (e) { return ''; }
+    }
+    return '';
+  }
+  function signErr(e) {
+    var c = e && e.code || '';
+    if (e && e.net) { return 'No connection just now. Try again when you are online.'; }
+    if (c === 'INVALID_EMAIL' || c === 'MISSING_EMAIL') { return 'That email address does not look right, or it is not the one the link was sent to.'; }
+    if (c === 'INVALID_OOB_CODE' || c === 'EXPIRED_OOB_CODE') { return 'That link has been used already or is too old. Send yourself a new one.'; }
+    if (c === 'QUOTA_EXCEEDED' || c === 'TOO_MANY_ATTEMPTS_TRY_LATER' || e && e.status === 429) { return 'Firebase only sends a few sign-in emails a day. Try again tomorrow.'; }
+    return 'That did not work. Try again in a minute.';
+  }
+
+  /* ---------------- Sync: one private document, merged both ways ---------------- */
+  var syncState = 'idle', syncErr = '', syncing = false, syncAgain = false, syncTimer = null, lastPull = 0;
+  function syncSoon() { if (role() !== 'owner') { return; } clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 1200); }
+  function syncNow() {
+    if (!signedIn() || (role() !== 'owner' && role() !== 'viewer')) { return Promise.resolve(); }
+    if (syncing) { syncAgain = true; return Promise.resolve(); }
+    syncing = true; syncState = 'busy';
+    var before = canon(D);
+    return getToken().then(function (tok) {
+      return fsGet('private/training', tok).then(function (doc) {
+        var remote = null;
+        try { remote = doc && doc.data ? clean(JSON.parse(doc.data)) : null; } catch (e) { remote = null; }
+        if (role() === 'viewer') { D = remote || blank(); save(); return null; }
+        var merged = remote ? merge(D, remote) : D;
+        D = merged; save();
+        if (!remote || canon(merged) !== canon(remote)) { return fsSet('private/training', { data: JSON.stringify(D), at: Date.now() }, tok); }
+        return null;
+      });
+    }).then(function () {
+      syncing = false; syncState = 'ok'; syncErr = ''; lastPull = Date.now();
+      if (canon(D) !== before) { render(); } else { paintSync(); }
+      if (syncAgain) { syncAgain = false; syncSoon(); }
+    }, function (e) {
+      syncing = false; syncState = 'err';
+      /* Approval taken away: clear the copy on this phone and go back to waiting */
+      if (e && e.status === 403 && role() === 'viewer') {
+        D = blank(); save(); auth.role = 'pending'; keepAuth(); syncState = 'idle'; render(true);
+        return;
+      }
+      syncErr = e && e.net ? 'Offline. Everything is saved on this device and will sync later.' : e && e.status === 403 ? 'Firebase would not allow that. Check the rules are up to date (Settings).' : 'Sync did not work. It will try again.';
+      paintSync();
+      if (syncAgain) { syncAgain = false; }
+    });
+  }
+  function paintSync() { var el = document.getElementById('sync-line'); if (el) { el.innerHTML = syncLine(); } }
+  function syncLine() {
+    if (!signedIn()) { return 'Saved on this device only.'; }
+    if (syncState === 'busy') { return 'Syncing…'; }
+    if (syncState === 'err') { return esc(syncErr); }
+    if (syncState === 'ok') { return 'Synced.'; }
+    return 'Signed in.';
+  }
+
+  /* ---------------- Screen state ---------------- */
+  var ui = { pick: {}, adjust: {}, confirmDel: '', openWeek: 0, signEmail: '', signSent: false, signErr: '', codeWait: '' };
+  var note = null;   /* { t, k } a message shown once at the top of the next screen */
+  function route() {
+    var h = location.hash.replace(/^#\/?/, ''), m;
+    if (!h || h === 'today') { return { name: 'today', iso: today() }; }
+    if ((m = /^day\/(\d{4}-\d{2}-\d{2})$/.exec(h)) && isIso(m[1])) { return { name: 'today', iso: m[1] }; }
+    if (h === 'plan' || h === 'progress' || h === 'settings') { return { name: h }; }
+    return { name: 'today', iso: today() };
+  }
+
+  /* ---------------- Pieces of screens ---------------- */
+  function icon(name) {
+    var p = {
+      left: '<path d="M15 5 8 12l7 7"/>', right: '<path d="m9 5 7 7-7 7"/>', tick: '<path d="m5 12 5 5 9-10"/>',
+      up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>', stop: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>'
+    }[name];
+    return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + p + '</svg>';
+  }
+  function msg(t, k) { return '<p class="msg ' + (k || '') + '" role="status">' + esc(t) + '</p>'; }
+  function noteHtml() { if (!note) { return ''; } var h = msg(note.t, note.k); note = null; return h; }
+  function itemList(items, cls) {
+    return '<ol class="steps ' + (cls || '') + '">' + items.map(function (it) {
+      return '<li><div class="step-top"><span class="step-name">' + esc(it.name) + '</span>' + (it.dose ? '<span class="dose">' + esc(it.dose) + '</span>' : '') + '</div>' +
+        (it.how ? '<p class="how">' + esc(it.how) + '</p>' : '') + '</li>';
+    }).join('') + '</ol>';
+  }
+  function stopBox(cv) {
+    return '<details class="stop"' + (cv ? ' open' : '') + '><summary>' + icon('stop') + ' Stop signs</summary><ul>' +
+      P.stopSigns.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ul><p><strong>' + esc(P.stopText) + '</strong></p><p>' + esc(P.notToday) + '</p></details>';
+  }
+
+  /* ---------------- Today (or any day) ---------------- */
+  function viewDay(iso) {
+    var p = dayPlan(iso), t = today(), h = '';
+    var nav = '<div class="daynav"><a class="btn icon-only" href="#/day/' + addDays(iso, -1) + '" aria-label="Previous day, ' + esc(longDate(addDays(iso, -1))) + '">' + icon('left') + '</a>' +
+      '<div class="daytitle"><h2 tabindex="-1" id="page-h">' + (iso === t ? 'Today' : esc(longDate(iso))) + '</h2><p class="sub">' + (iso === t ? esc(longDate(iso)) + ' · ' : '') + weekLine(iso) + '</p></div>' +
+      '<a class="btn icon-only" href="#/day/' + addDays(iso, 1) + '" aria-label="Next day, ' + esc(longDate(addDays(iso, 1))) + '">' + icon('right') + '</a></div>';
+    h += nav + noteHtml();
+    if (iso !== t) { h += '<p class="back-today"><a href="#/today">Back to today</a></p>'; }
+    if (p.kind === 'before') {
+      h += '<section class="card"><h3>Training starts ' + esc(longDate(P.start)) + '</h3><p>Day one is your baseline fitness test. Have a look at it now so you know what\'s coming.</p><p><a class="btn" href="#/day/' + P.start + '">See the baseline test</a></p></section>';
+      return h;
+    }
+    if (p.kind === 'after') { return h + '<section class="card"><h3>The marathon is done</h3><p>Every session is still here in the plan and progress.</p></section>'; }
+    if (p.kind === 'rest') { return h + '<section class="card rest"><h3>Rest day</h3><p>No training today.</p></section>' + otherDone(iso, null); }
+    if (p.kind === 'race') { return h + '<section class="card race"><h3>Race day: Manchester Marathon</h3><p>' + esc(P.session('race').lead) + '</p></section>'; }
+    var done = dayEntries(iso), sid = ui.pick[iso] || (done.length ? done[done.length - 1].sid : p.sid);
+    h += sessionHtml(iso, sid, p);
+    return h;
+  }
+  function weekLine(iso) {
+    var w = weekNo(iso);
+    if (iso < P.start || iso > P.race) { return ''; }
+    var ph = phaseOf(w);
+    return 'Week ' + w + ' of ' + P.weeks + (ph ? ', ' + esc(ph.name) : '');
+  }
+  function otherDone(iso, sid) {
+    var list = dayEntries(iso).filter(function (e) { return e.sid !== sid; });
+    if (!list.length) { return ''; }
+    return '<section class="card"><h3>Also logged today</h3><ul class="plain">' + list.map(function (e) { return '<li><a href="#/day/' + iso + '" data-act="pick" data-iso="' + iso + '" data-sid="' + e.sid + '">' + esc(sessionName(e.sid)) + '</a>: ' + (e.st === 'done' ? 'done' : 'skipped') + '</li>'; }).join('') + '</ul></section>';
+  }
+  function sessionHtml(iso, sid, p) {
+    var w = weekNo(iso), s = planned(iso, sid), e = entry(iso, sid), track = trackOf(sid), h = '';
+    var elsewhere = !e && s.sid !== 'light' ? doneInWeek(w, sid) : null;
+    h += '<section class="card session' + (e && e.st === 'done' ? ' is-done' : '') + '"><div class="sess-head"><h3>' + esc(s.title) + '</h3>' +
+      (track ? '<span class="lvl">Level ' + (e && e.lv ? e.lv : s.level) + '</span>' : '') + '</div>' +
+      '<p class="meta">About ' + s.minutes + ' minutes' + (track === 'walk' ? ', plus stretches' : '') + (s.optional ? ' · optional' : '') + '</p><p class="lead">' + esc(s.lead) + '</p>';
+    if (sid !== p.sid) { h += '<p class="swapnote">Swapped in for ' + esc(sessionName(p.sid)) + '. <a href="#/day/' + iso + '" data-act="unpick" data-iso="' + iso + '">Go back to the planned session</a></p>'; }
+    if (elsewhere) { h += msg('Already done this week, on ' + shortDate(elsewhere.iso) + '.', 'ok'); }
+    h += statusHtml(iso, sid, s, e) + '</section>';
+    h += stopBox(s.cv && !e);
+    s.parts.forEach(function (part) {
+      h += '<section class="card part"><h3>' + esc(part.h) + '</h3>' + (part.note ? '<p class="meta">' + esc(part.note) + '</p>' : '');
+      if (s.test && part.main) { h += testForm(iso, e); } else { h += itemList(part.items, part.main ? 'main-steps' : ''); }
+      h += '</section>';
+    });
+    h += swapHtml(iso, sid, p) + otherDone(iso, sid);
+    return h;
+  }
+  /* What's been logged, and the buttons to log it */
+  function statusHtml(iso, sid, s, e) {
+    var ro = readOnly(), h = '';
+    if (s.test) {
+      if (!e && !ro && iso > today()) { h += '<p class="meta">Coming up. You can fill it in on the day.</p>'; }
+      if (e) { h += msg('Test results saved ' + shortDate(e.iso) + '. You can change them below.', 'ok'); }
+      return h;
+    }
+    if (e && e.st === 'skipped') {
+      h += msg('Not done this time. That\'s fine.', 'muted');
+      if (!ro) { h += '<div class="row"><button class="btn quiet" data-act="undo" data-iso="' + iso + '" data-sid="' + sid + '">Undo</button></div>'; }
+      return h;
+    }
+    if (e && e.st === 'done') {
+      h += '<p class="done-line">' + icon('tick') + ' Done' + (e.min ? ', ' + e.min + ' minutes' : '') + doneDetail(e) + '</p>';
+      if (ro) { return h + (e.feel ? '<p class="meta">Felt ' + feelWord(e.feel) + '.</p>' : '') + (e.note ? '<p class="meta">Note: ' + esc(e.note) + '</p>' : ''); }
+      h += feelHtml(iso, sid, e) + suggestHtml(trackOf(sid));
+      h += ui.confirmDel === iso + '|' + sid ?
+        '<div class="row"><button class="btn danger" data-act="delete" data-iso="' + iso + '" data-sid="' + sid + '">Yes, remove this log</button><button class="btn quiet" data-act="keep">Keep it</button></div>' :
+        '<div class="row"><button class="btn quiet slim" data-act="adjust" data-iso="' + iso + '" data-sid="' + sid + '">Change what I did</button><button class="btn quiet slim" data-act="ask-delete" data-iso="' + iso + '" data-sid="' + sid + '">Remove log</button></div>';
+      if (ui.adjust[iso + '|' + sid]) { h += adjustForm(iso, sid, s, e); }
+      return h;
+    }
+    if (ro) { return h + '<p class="meta">Not logged yet.</p>'; }
+    if (iso > today()) { return h + '<p class="meta">Coming up. You can log it on the day.</p>'; }
+    h += '<div class="row big"><button class="btn primary" data-act="done" data-iso="' + iso + '" data-sid="' + sid + '">' + icon('tick') + ' Done as planned</button></div>' +
+      '<div class="row"><button class="btn quiet slim" data-act="adjust" data-iso="' + iso + '" data-sid="' + sid + '">I did something different</button><button class="btn quiet slim" data-act="skip" data-iso="' + iso + '" data-sid="' + sid + '">Not today</button></div>';
+    if (ui.adjust[iso + '|' + sid]) { h += adjustForm(iso, sid, s, null); }
+    return h;
+  }
+  function doneDetail(e) {
+    var bits = [];
+    if (e.rounds && e.rounds.length) {
+      var n = e.rounds.filter(function (r) { return r != null; });
+      bits.push(plural(e.rounds.length, 'round') + (n.length ? ', ' + n.reduce(function (a, b) { return a + b; }, 0) + ' punches' : ''));
+    }
+    return bits.length ? ' (' + esc(bits.join('; ')) + ')' : '';
+  }
+  function feelWord(f) { return { easy: 'too easy', right: 'about right', hard: 'too hard' }[f] || ''; }
+  function feelHtml(iso, sid, e) {
+    var b = function (k, t) { return '<button class="btn feel' + (e.feel === k ? ' on' : '') + '" aria-pressed="' + (e.feel === k) + '" data-act="feel" data-feel="' + k + '" data-iso="' + iso + '" data-sid="' + sid + '">' + t + '</button>'; };
+    var opts = '<option value="">Not noted</option>';
+    for (var i = 0; i <= 10; i++) { opts += '<option value="' + i + '"' + (e.br === i ? ' selected' : '') + '>' + i + (i === 0 ? ' (none)' : i === 10 ? ' (worst)' : '') + '</option>'; }
+    return '<fieldset class="feel-set"><legend>How did that feel?</legend><div class="row three">' + b('easy', 'Too easy') + b('right', 'About right') + b('hard', 'Too hard') + '</div></fieldset>' +
+      '<div class="field"><label for="br-' + iso + '">Breathlessness, 0 to 10 (private)</label><select id="br-' + iso + '" data-act="breath" data-iso="' + iso + '" data-sid="' + sid + '">' + opts + '</select></div>' +
+      '<div class="field"><label for="nt-' + iso + '">Note (private, optional)</label><textarea id="nt-' + iso + '" rows="2" maxlength="500" data-note="' + iso + '|' + sid + '">' + esc(e.note || '') + '</textarea>' +
+      '<button class="btn quiet slim" data-act="note" data-iso="' + iso + '" data-sid="' + sid + '">Save note</button></div>';
+  }
+  function suggestHtml(track) {
+    var sg = suggestion(track);
+    if (!sg) { return ''; }
+    var name = P.tracks[track].name;
+    if (sg === 'down') {
+      return '<div class="suggest"><p><strong>That felt hard.</strong> Ease off ' + esc(name) + ' to level ' + (level(track) - 1) + '?</p>' +
+        '<button class="btn" data-act="level" data-track="' + track + '" data-dir="-1">' + icon('down') + ' Ease off</button></div>';
+    }
+    var blocked = upBlocked(track);
+    return '<div class="suggest"><p><strong>Two in a row felt too easy.</strong> Ready to up the effort on ' + esc(name) + ' to level ' + (level(track) + 1) + '?</p>' +
+      (blocked ? '<p class="meta">' + esc(blocked) + '</p>' : '<button class="btn" data-act="level" data-track="' + track + '" data-dir="1">' + icon('up') + ' Up the effort</button>') + '</div>';
+  }
+  function adjustForm(iso, sid, s, e) {
+    var h = '<form novalidate class="adjust" data-form="adjust" data-iso="' + iso + '" data-sid="' + sid + '"><h4>What I did</h4>';
+    var main = s.parts.filter(function (p) { return p.main; })[0];
+    if (s.rounds && trackOf(sid)) {
+      h += '<div class="field"><label for="rd">Rounds done</label><input id="rd" name="rounds" type="number" inputmode="numeric" min="0" max="10" value="' + (e && e.rounds ? e.rounds.length : e && e.roundsDone != null ? e.roundsDone : s.rounds) + '"></div>';
+    }
+    if (s.rounds && trackOf(sid) && sid !== 'bag') {
+      main.items.forEach(function (it) {
+        var x = e && e.ex && e.ex[it.id] || {};
+        h += '<fieldset class="exset"><legend>' + esc(it.name) + '</legend><div class="pair"><div class="field"><label for="v-' + it.id + '">' + (it.unit === 'secs' ? 'Seconds' : 'Reps') + (it.each ? ' each side' : '') + '</label>' +
+          '<input id="v-' + it.id + '" name="v-' + it.id + '" type="number" inputmode="numeric" min="0" max="600" value="' + (x.v != null ? x.v : it.target) + '"></div>';
+        if (it.kg) { var kg = x.kg != null ? x.kg : lastKg(it.id); h += '<div class="field"><label for="kg-' + it.id + '">Weight, kg</label><input id="kg-' + it.id + '" name="kg-' + it.id + '" type="number" inputmode="decimal" step="0.5" min="0" max="200" value="' + (kg == null ? '' : kg) + '"></div>'; }
+        h += '</div></fieldset>';
+      });
+    }
+    if (sid === 'bag') {
+      for (var i = 0; i < Math.max(s.rounds, e && e.rounds ? e.rounds.length : 0); i++) {
+        var r = e && e.rounds ? e.rounds[i] : '';
+        h += '<div class="field"><label for="r-' + i + '">Round ' + (i + 1) + ': punches, if you noted them</label><input id="r-' + i + '" name="r-' + i + '" type="number" inputmode="numeric" min="0" max="2000" value="' + (r == null ? '' : r) + '"></div>';
+      }
+    }
+    h += '<div class="field"><label for="mn">Minutes in total</label><input id="mn" name="min" type="number" inputmode="numeric" min="1" max="300" value="' + (e && e.min ? e.min : s.minutes) + '"></div>';
+    h += '<div class="row"><button class="btn primary" type="submit">Save</button><button class="btn quiet" type="button" data-act="adjust-close" data-iso="' + iso + '" data-sid="' + sid + '">Cancel</button></div></form>';
+    return h;
+  }
+  function testForm(iso, e) {
+    var ro = readOnly() || iso > today(), x = e && e.test || {}, h = '<form novalidate class="testform" data-form="test" data-iso="' + iso + '">', group = '';
+    P.test.fields.forEach(function (f) {
+      if (f.group && f.group !== group) { group = f.group; h += '<h4>' + esc(f.group) + '</h4>'; }
+      var id = 't-' + f.id, val = x[f.id] == null ? '' : x[f.id];
+      if (f.choices) {
+        h += '<fieldset class="field"><legend>' + esc(f.label) + '</legend><div class="row">' + f.choices.map(function (c) {
+          return '<label class="choice"><input type="radio" name="' + f.id + '" value="' + esc(c) + '"' + (val === c ? ' checked' : '') + (ro ? ' disabled' : '') + '> ' + esc(c) + '</label>';
+        }).join('') + '</div></fieldset>';
+      } else {
+        h += '<div class="field"><label for="' + id + '">' + esc(f.label) + ' <span class="unit">(' + esc(f.unit) + ')</span></label>' + (f.how ? '<p class="how" id="' + id + '-h">' + esc(f.how) + '</p>' : '') +
+          '<input id="' + id + '" name="' + f.id + '" type="number" inputmode="decimal" step="any" value="' + esc(val) + '"' + (f.how ? ' aria-describedby="' + id + '-h"' : '') + (ro ? ' readonly' : '') + '></div>';
+      }
+    });
+    if (!ro) { h += '<div class="row"><button class="btn primary" type="submit">' + (e ? 'Save changes' : 'Save test results') + '</button></div>'; }
+    return h + '</form>';
+  }
+  function swapHtml(iso, sid, p) {
+    if (readOnly() || iso > today() || p.kind !== 'session') { return ''; }
+    var w = weekNo(iso), opts = weekSessions(w).filter(function (x) { return !x.done && x.sid !== sid && x.sid !== 'test'; });
+    var seen = {};
+    opts = opts.filter(function (x) { if (seen[x.sid]) { return false; } seen[x.sid] = 1; return true; });
+    if (!opts.length || entry(iso, sid)) { return ''; }
+    return '<section class="card"><h3>Swap sessions</h3><p class="meta">Do a different session from this week today instead.</p><div class="row wrap">' +
+      opts.map(function (x) { return '<button class="btn quiet slim" data-act="pick" data-iso="' + iso + '" data-sid="' + x.sid + '">' + esc(sessionName(x.sid)) + '</button>'; }).join('') + '</div></section>';
+  }
+
+  /* ---------------- Plan ---------------- */
+  function viewPlan() {
+    var t = today(), cw = Math.max(1, Math.min(P.weeks, weekNo(t) || 1)), ro = readOnly(), h = '<h2 tabindex="-1" id="page-h">Plan</h2>' + noteHtml();
+    h += '<section class="card"><h3>Your levels</h3><p class="meta">Each tap moves one step. Heart and lung work (punch bag and walks) goes up one level a week at most.</p><ul class="levels">';
+    Object.keys(P.tracks).forEach(function (k) {
+      var tr = P.tracks[k], n = level(k), blocked = upBlocked(k);
+      h += '<li class="lv-row"><div class="lv-text"><span class="lv-name">' + esc(tr.name) + '</span><span class="lvl">Level ' + n + '</span><span class="meta">' + esc(levelText(k, n)) + '</span>' +
+        (!ro && blocked && n < P.maxLevel ? '<span class="meta small">' + esc(blocked) + '</span>' : '') + '</div>';
+      if (!ro) {
+        h += '<div class="lv-btns"><button class="btn slim" data-act="level" data-track="' + k + '" data-dir="1"' + (blocked ? ' disabled' : '') + ' aria-label="Up the effort on ' + esc(tr.name) + '">' + icon('up') + ' Up the effort</button>' +
+          '<button class="btn quiet slim" data-act="level" data-track="' + k + '" data-dir="-1"' + (n <= 1 ? ' disabled' : '') + ' aria-label="Ease off ' + esc(tr.name) + '">' + icon('down') + ' Ease off</button></div>';
+      }
+      h += '</li>';
+    });
+    h += '</ul>' + (ro ? '' : '<button class="btn quiet" data-act="ease-all">Ease off everything one level</button>') + '</section>';
+    for (var w = 1; w <= P.weeks; w++) {
+      var mon = addDays(P.start, (w - 1) * 7), ph = phaseOf(w), open = w === cw || ui.openWeek === w;
+      if (ph && ph.from === w) { h += '<h3 class="phase">' + esc(ph.name) + ' <span class="meta">weeks ' + ph.from + (ph.to !== ph.from ? ' to ' + ph.to : '') + '</span></h3><p class="meta phase-aim">' + esc(ph.aim) + '</p>'; }
+      var wc = weekCount(w);
+      h += '<details class="week"' + (open ? ' open' : '') + '><summary><span>Week ' + w + (w === cw && t >= P.start ? ' (this week)' : '') + '</span><span class="meta">' + shortDate(mon) + ' · ' + wc.done + ' of ' + wc.of + ' done' + (wc.extra ? ', plus ' + wc.extra + ' extra' : '') + '</span></summary><ul class="days">';
+      for (var d = 0; d < 7; d++) {
+        var iso = addDays(mon, d), p = dayPlan(iso), label, status = '';
+        if (p.kind === 'rest') { label = 'Rest day'; } else if (p.kind === 'race') { label = 'Race day'; } else { label = sessionName(p.sid); }
+        if (p.kind === 'session' || p.kind === 'light') {
+          var e = entry(iso, p.sid), wd = p.kind === 'session' ? doneInWeek(w, p.sid) : null;
+          if (e && e.st === 'done') { status = '<span class="tag done">' + icon('tick') + ' Done</span>'; }
+          else if (wd) { status = '<span class="tag done">Done ' + esc(shortDate(wd.iso).slice(0, 3)) + '</span>'; }
+          else if (e && e.st === 'skipped') { status = '<span class="tag">Not done</span>'; }
+        }
+        h += '<li' + (iso === t ? ' class="is-today"' : '') + '><a href="#/day/' + iso + '"><span class="dname">' + esc(shortDate(iso)) + '</span><span class="dsess">' + esc(label) + '</span>' + status + '</a></li>';
+      }
+      h += '</ul></details>';
+    }
+    return h;
+  }
+
+  /* ---------------- Progress (the charts come in the next update) ---------------- */
+  function viewProgress() {
+    var t = today(), w = Math.max(1, Math.min(P.weeks, weekNo(t) || 1)), all = entries().filter(function (e) { return e.st === 'done'; });
+    var mins = all.reduce(function (a, e) { return a + (e.min || 0); }, 0);
+    var punches = 0, rounds = 0, walkMins = 0;
+    all.forEach(function (e) { (e.rounds || []).forEach(function (r) { rounds++; punches += r || 0; }); if (trackOf(e.sid) === 'walk') { walkMins += e.min || 0; } });
+    var wc = weekCount(w);
+    var h = '<h2 tabindex="-1" id="page-h">Progress</h2>' + noteHtml();
+    h += '<div class="stats"><div class="stat"><span class="big">' + Math.max(0, diff(t, P.race)) + '</span><span>days to race day</span></div>' +
+      '<div class="stat"><span class="big">' + wc.done + ' of ' + wc.of + '</span><span>sessions this week</span>' + (wc.extra ? '<span class="extra">plus ' + wc.extra + ' extra</span>' : '') + '</div>' +
+      '<div class="stat"><span class="big">' + all.length + '</span><span>sessions done</span></div>' +
+      '<div class="stat"><span class="big">' + mins + '</span><span>minutes trained</span></div>' +
+      '<div class="stat"><span class="big">' + walkMins + '</span><span>minutes walked</span></div>' +
+      '<div class="stat"><span class="big">' + rounds + '</span><span>punch bag rounds</span></div></div>';
+    var ts = tests();
+    h += '<section class="card"><h3>Fitness tests</h3>';
+    if (!ts.length) { h += '<p class="meta">Your baseline test is on ' + esc(longDate(P.start)) + '. The results will show here, next to every retest.</p>'; }
+    else {
+      h += '<div class="tablewrap"><table><caption class="vh">Fitness test results</caption><thead><tr><th scope="col">Test</th>' + ts.map(function (x) { return '<th scope="col">' + esc(shortDate(x.iso)) + '</th>'; }).join('') + '</tr></thead><tbody>';
+      P.test.fields.forEach(function (f) {
+        h += '<tr><th scope="row">' + esc(f.label) + (f.unit ? ' <span class="unit">(' + esc(f.unit) + ')</span>' : '') + '</th>' + ts.map(function (x) { var v = x.test[f.id]; return '<td>' + (v == null || v === '' ? '–' : esc(v)) + '</td>'; }).join('') + '</tr>';
+      });
+      h += '</tbody></table></div>';
+    }
+    h += '</section><section class="card"><h3>Charts</h3><p class="meta">Progress charts, including your watch data, arrive in the next update.</p></section>';
+    return h;
+  }
+
+  /* ---------------- Settings ---------------- */
+  function viewSettings() {
+    var h = '<h2 tabindex="-1" id="page-h">Settings</h2>' + noteHtml();
+    h += '<section class="card"><h3>Sign-in and sync</h3>';
+    if (!CFG) {
+      h += '<p>Everything is saved on this device.</p>';
+    } else if (!signedIn()) {
+      h += '<p>Everything is saved on this device. Sign in to keep your phone and Mac in step, or to see Mark\'s training.</p>' + signInForm();
+    } else {
+      h += '<p>Signed in as <strong>' + esc(auth.email) + '</strong>' + (role() === 'owner' ? ' (Mark)' : role() === 'viewer' ? ' (can see everything, read only)' : '') + '.</p>';
+      if (role() === 'pending') {
+        h += msg(accessAsked === 'rules' ? 'Mark needs to update the Firebase rules before he can approve you. Ask him to look at Settings.' : 'Waiting for Mark to approve you. Once he has, tap Check again.', 'warn') +
+          '<button class="btn" data-act="recheck">Check again</button>';
+      }
+      if (role() === 'owner' || role() === 'viewer') { h += '<p class="meta" id="sync-line">' + syncLine() + '</p><button class="btn quiet" data-act="sync">Sync now</button>'; }
+      if (!role()) { h += '<button class="btn" data-act="recheck">Finish signing in</button>'; }
+      h += ' <button class="btn quiet" data-act="signout">Sign out</button>';
+    }
+    h += '</section>';
+    if (role() === 'owner') { h += accessCard(); }
+    if (!readOnly()) {
+      h += '<section class="card"><h3>Your data</h3><p class="meta">A copy of everything you have logged, as a file. Keep it somewhere safe.</p><button class="btn quiet" data-act="export">Download a copy</button></section>';
+    }
+    h += '<section class="card"><h3>About</h3><p>26.2 Rounds is Mark Brown\'s training app for the Manchester Marathon on ' + esc(longDate(P.race)) + ' 2027, raising money for Pancreatic Cancer UK. It records what happened. It is not medical advice.</p><p class="meta">Version ' + VERSION + '</p></section>';
+    return h;
+  }
+  var people = { at: 0, req: [], ok: [], err: '' };
+  function accessCard() {
+    var h = '<section class="card" id="access"><h3>Shelley\'s access</h3><p class="meta">Shelley signs in here on her own phone with her email address. Her request then shows below for you to approve. She can see everything but can\'t change anything.</p>';
+    if (people.err) { h += msg(people.err, 'warn'); }
+    if (people.req.length) {
+      h += '<h4>Waiting for you</h4><ul class="plain">' + people.req.map(function (r) { return '<li class="person"><span>' + esc(r.email || 'Unknown') + '</span><button class="btn slim" data-act="approve" data-uid="' + esc(r._id) + '">Approve</button><button class="btn quiet slim" data-act="decline" data-uid="' + esc(r._id) + '">Decline</button></li>'; }).join('') + '</ul>';
+    }
+    h += '<h4>Can see your training</h4>' + (people.ok.length ? '<ul class="plain">' + people.ok.map(function (r) { return '<li class="person"><span>' + esc(r.email || 'Unknown') + '</span><button class="btn quiet slim" data-act="revoke" data-uid="' + esc(r._id) + '">Remove</button></li>'; }).join('') + '</ul>' : '<p class="meta">Nobody yet.</p>');
+    h += '<button class="btn quiet slim" data-act="people">Refresh</button>';
+    h += '<details class="uid"><summary>Your user ID, for the Firebase rules</summary><p class="meta">Not a password. It goes in the Firebase rules, in the line marked YOUR USER ID GOES HERE.</p><p><code>' + esc(auth.uid) + '</code></p></details></section>';
+    return h;
+  }
+  function loadPeople() {
+    if (role() !== 'owner') { return; }
+    getToken().then(function (tok) {
+      return Promise.all([fsList('requests', tok), fsList('access', tok)]).then(function (r) { people = { at: Date.now(), req: r[0], ok: r[1], err: '' }; });
+    }).catch(function (e) { people.err = e && e.status === 403 ? 'The Firebase rules need updating before Shelley can be approved. The new rules are in the repository, in firestore.rules.' : 'Could not check just now.'; })
+      .then(function () { if (route().name === 'settings') { render(true); } });
+  }
+  function signInForm() {
+    if (ui.codeWait) {
+      return '<form novalidate data-form="finish"><div class="field"><label for="em2">Your email address, to finish signing in</label><input id="em2" name="email" type="email" autocomplete="email" required></div>' +
+        (ui.signErr ? msg(ui.signErr, 'warn') : '') + '<button class="btn primary" type="submit">Finish signing in</button></form>';
+    }
+    if (ui.signSent) { return msg('Check your email for the sign-in link and open it on this device.', 'ok') + '<button class="btn quiet" data-act="sign-again">Use a different email</button>'; }
+    return '<form novalidate data-form="signin"><div class="field"><label for="em">Email address</label><input id="em" name="email" type="email" autocomplete="email" required value="' + esc(ui.signEmail) + '"></div>' +
+      (ui.signErr ? msg(ui.signErr, 'warn') : '') + '<button class="btn primary" type="submit">Email me a sign-in link</button></form>';
+  }
+
+  /* ---------------- Drawing the screen ---------------- */
+  var lastRoute = '';
+  function render(keepFocus) {
+    var r = route(), key = r.name + (r.iso || ''), h;
+    if (r.name === 'plan') { h = viewPlan(); } else if (r.name === 'progress') { h = viewProgress(); } else if (r.name === 'settings') { h = viewSettings(); } else { h = viewDay(r.iso); }
+    var focusKey = keepFocus || key === lastRoute ? focusId() : null, sy = window.scrollY;
+    main.innerHTML = h;
+    document.querySelectorAll('.tabs a').forEach(function (a) {
+      var on = a.getAttribute('data-tab') === (r.name === 'today' ? 'today' : r.name);
+      if (on) { a.setAttribute('aria-current', 'page'); } else { a.removeAttribute('aria-current'); }
+    });
+    document.getElementById('count').textContent = countText();
+    if (key !== lastRoute) {
+      lastRoute = key;
+      window.scrollTo(0, 0);
+      var hd = document.getElementById('page-h');
+      if (hd && document.body.getAttribute('data-ready') === '1') { hd.focus({ preventScroll: true }); }
+    } else {
+      window.scrollTo(0, sy);
+      if (focusKey) { var el = main.querySelector(focusKey); if (el) { el.focus({ preventScroll: true }); } }
+    }
+    document.body.setAttribute('data-ready', '1');
+  }
+  /* Keep the keyboard where it was after the screen is redrawn */
+  function focusId() {
+    var a = document.activeElement;
+    if (!a || !main.contains(a)) { return null; }
+    if (a.id) { return '#' + a.id; }
+    var act = a.getAttribute('data-act');
+    if (act) {
+      var sel = '[data-act="' + act + '"]';
+      ['data-iso', 'data-sid', 'data-track', 'data-dir', 'data-feel', 'data-uid'].forEach(function (k) { var v = a.getAttribute(k); if (v != null) { sel += '[' + k + '="' + v + '"]'; } });
+      return sel;
+    }
+    return null;
+  }
+  function countText() {
+    var n = diff(today(), P.race);
+    return n > 1 ? n + ' days to go' : n === 1 ? 'Race day tomorrow' : n === 0 ? 'Race day' : '';
+  }
+
+  /* ---------------- Actions ---------------- */
+  /* The session as planned now, or at the level it was done at once it is logged */
+  function planned(iso, sid) {
+    var lv = levels(), e = entry(iso, sid), tr = trackOf(sid);
+    if (e && e.lv && tr) { lv[tr] = e.lv; }
+    return P.session(sid, lv, weekNo(iso));
+  }
+  var A = {
+    done: function (b) {
+      var iso = b.dataset.iso, sid = b.dataset.sid, s = planned(iso, sid), e = { iso: iso, sid: sid, st: 'done', min: s.minutes, lv: trackOf(sid) ? s.level : null };
+      if (sid === 'bag') { e.rounds = []; for (var i = 0; i < s.rounds; i++) { e.rounds.push(null); } }
+      if (s.rounds && sid !== 'bag' && trackOf(sid)) { e.roundsDone = s.rounds; }
+      putEntry(e); delete ui.pick[iso];
+      say('Logged. Well done.');
+      render(true);
+      var f = main.querySelector('[data-act="feel"][data-feel="right"]'); if (f) { f.focus(); }
+    },
+    skip: function (b) { putEntry({ iso: b.dataset.iso, sid: b.dataset.sid, st: 'skipped' }); say('Marked as not done today.'); render(true); },
+    undo: function (b) { removeEntry(b.dataset.iso, b.dataset.sid); say('Undone.'); render(true); },
+    'ask-delete': function (b) { ui.confirmDel = b.dataset.iso + '|' + b.dataset.sid; render(true); var x = main.querySelector('[data-act="delete"]'); if (x) { x.focus(); } },
+    keep: function () { ui.confirmDel = ''; render(true); },
+    delete: function (b) { ui.confirmDel = ''; removeEntry(b.dataset.iso, b.dataset.sid); say('Log removed.'); render(true); },
+    adjust: function (b) { var k = b.dataset.iso + '|' + b.dataset.sid; ui.adjust[k] = true; render(true); var f = main.querySelector('form[data-form="adjust"] input'); if (f) { f.focus(); } },
+    'adjust-close': function (b) { delete ui.adjust[b.dataset.iso + '|' + b.dataset.sid]; render(true); },
+    feel: function (b) { var e = entry(b.dataset.iso, b.dataset.sid); if (!e) { return; } e.feel = b.dataset.feel; putEntry(e); say('Saved: ' + feelWord(e.feel) + '.'); render(true); },
+    note: function (b) {
+      var e = entry(b.dataset.iso, b.dataset.sid), ta = main.querySelector('[data-note="' + b.dataset.iso + '|' + b.dataset.sid + '"]');
+      if (!e || !ta) { return; }
+      e.note = ta.value.trim().slice(0, 500); putEntry(e); say('Note saved.'); render(true);
+    },
+    level: function (b) {
+      var track = b.dataset.track, dir = +b.dataset.dir;
+      if (dir > 0 && upBlocked(track)) { say(upBlocked(track)); return; }
+      if (setLevel(track, level(track) + dir)) { note = { t: P.tracks[track].name + ' is now level ' + level(track) + ': ' + levelText(track, level(track)) + '.', k: 'ok' }; say(note.t); }
+      render(true);
+    },
+    'ease-all': function () {
+      var any = false;
+      Object.keys(P.tracks).forEach(function (k) { if (level(k) > 1) { setLevel(k, level(k) - 1); any = true; } });
+      note = { t: any ? 'Everything is one level easier. Take it steady.' : 'Everything is already at level 1.', k: 'ok' }; say(note.t); render(true);
+    },
+    pick: function (b, ev) { ev.preventDefault(); ui.pick[b.dataset.iso] = b.dataset.sid; render(true); var hd = main.querySelector('.session h3'); if (hd) { hd.setAttribute('tabindex', '-1'); hd.focus(); } },
+    unpick: function (b, ev) { ev.preventDefault(); delete ui.pick[b.dataset.iso]; render(true); },
+    sync: function () { syncNow(); paintSync(); },
+    signout: function () { signOut(); note = { t: 'Signed out. Everything stays on this device.', k: 'ok' }; render(true); },
+    recheck: function () { checkRole().then(function () { if (role() === 'owner' || role() === 'viewer') { syncNow(); loadPeople(); } render(true); }, function () { note = { t: 'Could not check just now. Try again in a minute.', k: 'warn' }; render(true); }); },
+    'sign-again': function () { ui.signSent = false; render(true); },
+    people: function () { loadPeople(); },
+    approve: function (b) { accessChange(b.dataset.uid, 'approve'); },
+    decline: function (b) { accessChange(b.dataset.uid, 'decline'); },
+    revoke: function (b) { accessChange(b.dataset.uid, 'revoke'); },
+    export: function () {
+      var blob = new Blob([JSON.stringify({ app: '26.2 Rounds', version: VERSION, saved: new Date().toISOString(), data: D }, null, 1)], { type: 'application/json' });
+      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = '26-2-rounds-' + today() + '.json';
+      document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      say('Your copy is downloading.');
+    }
+  };
+  function removeEntry(iso, sid) { var e = D.log[iso + '|' + sid]; if (e) { D.log[iso + '|' + sid] = { iso: iso, sid: sid, del: true, t: stamp() }; changed(); } }
+  function accessChange(uid, what) {
+    var r = people.req.concat(people.ok).filter(function (x) { return x._id === uid; })[0];
+    getToken().then(function (tok) {
+      if (what === 'approve') { return fsSet('access/' + uid, { email: r ? r.email || '' : '', at: Date.now() }, tok).then(function () { return fsDel('requests/' + uid, tok); }); }
+      if (what === 'decline') { return fsDel('requests/' + uid, tok); }
+      return fsDel('access/' + uid, tok);
+    }).then(function () {
+      note = { t: what === 'approve' ? 'Approved. They can now see your training.' : what === 'revoke' ? 'Removed. They can no longer see your training.' : 'Declined.', k: 'ok' };
+      loadPeople();
+    }, function () { note = { t: 'That did not work. Try again in a minute.', k: 'warn' }; render(true); });
+  }
+  var FORMS = {
+    adjust: function (f) {
+      var iso = f.dataset.iso, sid = f.dataset.sid, s = planned(iso, sid), old = entry(iso, sid), e = old ? JSON.parse(JSON.stringify(old)) : { iso: iso, sid: sid, lv: trackOf(sid) ? s.level : null };
+      e.st = 'done';
+      var fd = new FormData(f), m = num(fd.get('min'), 1, 300);
+      if (m == null) { return bad(f.querySelector('[name="min"]'), 'Enter the minutes, between 1 and 300.'); }
+      e.min = m;
+      var rd = null;
+      if (s.rounds && trackOf(sid)) {
+        rd = num(fd.get('rounds'), 0, 10);
+        if (rd == null || rd !== Math.floor(rd)) { return bad(f.querySelector('[name="rounds"]'), 'Enter the rounds done, 0 to 10.'); }
+      }
+      if (sid === 'bag') {
+        e.rounds = [];
+        for (var i = 0; i < rd; i++) {
+          var v = fd.has('r-' + i) ? String(fd.get('r-' + i)).trim() : '', n = v === '' ? null : num(v, 0, 2000);
+          if (v !== '' && n == null) { return bad(f.querySelector('[name="r-' + i + '"]'), 'Enter the punches as a number, or leave it empty.'); }
+          e.rounds.push(n);
+        }
+      } else if (rd != null) {
+        e.roundsDone = rd; e.ex = {};
+        var main0 = s.parts.filter(function (p) { return p.main; })[0], err = null;
+        main0.items.forEach(function (it) {
+          if (err) { return; }
+          var v = num(fd.get('v-' + it.id), 0, 600);
+          if (v == null) { err = ['v-' + it.id, 'Enter a number for ' + it.name + '.']; return; }
+          var x = { v: v };
+          if (it.kg) { var kgv = String(fd.get('kg-' + it.id) || '').trim(); if (kgv !== '') { var kg = num(kgv, 0, 200); if (kg == null) { err = ['kg-' + it.id, 'Enter the weight in kg, or leave it empty.']; return; } x.kg = kg; } }
+          e.ex[it.id] = x;
+        });
+        if (err) { return bad(f.querySelector('[name="' + err[0] + '"]'), err[1]); }
+      }
+      putEntry(e); delete ui.adjust[iso + '|' + sid]; delete ui.pick[iso];
+      say('Saved.'); render(true);
+      var fb = main.querySelector('[data-act="feel"]'); if (fb && !old) { fb.focus(); }
+    },
+    test: function (f) {
+      var iso = f.dataset.iso, fd = new FormData(f), x = {}, err = null;
+      P.test.fields.forEach(function (fl) {
+        if (err) { return; }
+        var v = fd.get(fl.id);
+        if (fl.choices) { if (v) { x[fl.id] = String(v); } return; }
+        v = String(v == null ? '' : v).trim();
+        if (v === '') { return; }
+        var n = num(v, -100, 5000);
+        if (n == null) { err = [fl.id, 'Enter a number for ' + fl.label.toLowerCase() + ', or leave it empty.']; return; }
+        x[fl.id] = n;
+      });
+      if (err) { return bad(f.querySelector('[name="' + err[0] + '"]'), err[1]); }
+      var e = entry(iso, 'test') || { iso: iso, sid: 'test', min: P.test.minutes };
+      e.st = 'done'; e.test = x;
+      putEntry(e); note = { t: 'Test results saved. They\'re on the Progress screen too.', k: 'ok' }; say(note.t); render(true);
+      window.scrollTo(0, 0);
+    },
+    signin: function (f) {
+      var email = String(new FormData(f).get('email') || '').trim();
+      ui.signEmail = email; ui.signErr = '';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { ui.signErr = 'That email address does not look right.'; render(true); return; }
+      sendLink(email).then(function () { ui.signSent = true; render(true); }, function (e) { ui.signErr = signErr(e); render(true); });
+    },
+    finish: function (f) {
+      var email = String(new FormData(f).get('email') || '').trim();
+      finishLink(email, ui.codeWait).then(afterSignIn, function (e) { ui.signErr = signErr(e); render(true); });
+    }
+  };
+  function bad(input, text) {
+    var old = main.querySelector('.field-err'); if (old) { old.remove(); }
+    if (!input) { say(text); return; }
+    var p = document.createElement('p'); p.className = 'field-err'; p.id = 'err-' + input.name; p.textContent = text;
+    input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', p.id);
+    input.insertAdjacentElement('afterend', p); input.focus(); say(text);
+  }
+  function afterSignIn(r) {
+    ui.codeWait = ''; ui.signSent = false; ui.signErr = '';
+    note = { t: r === 'owner' ? 'Signed in. Your training will now sync.' : r === 'viewer' ? 'Signed in. You can now see Mark\'s training.' : 'Signed in. Mark needs to approve you before you can see his training.', k: 'ok' };
+    if (r === 'owner' || r === 'viewer') { syncNow(); loadPeople(); }
+    location.hash = '#/settings'; render(true);
+  }
+
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest('[data-act]');
+    if (!b || !main.contains(b) && !b.closest('header')) { return; }
+    var f = A[b.dataset.act];
+    if (f && b.tagName !== 'SELECT') { f(b, ev); }
+  });
+  document.addEventListener('change', function (ev) {
+    var s = ev.target;
+    if (s.matches('select[data-act="breath"]')) {
+      var e = entry(s.dataset.iso, s.dataset.sid); if (!e) { return; }
+      e.br = s.value === '' ? null : +s.value; putEntry(e); say('Breathlessness saved.');
+    }
+  });
+  document.addEventListener('submit', function (ev) {
+    var f = ev.target, k = f.getAttribute('data-form');
+    if (k && FORMS[k]) { ev.preventDefault(); FORMS[k](f); }
+  });
+  window.addEventListener('hashchange', function () { render(); if (route().name === 'settings') { loadPeople(); } });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') { if (Date.now() - lastPull > 60000) { syncNow(); } if (route().name === 'today') { render(true); } }
+  });
+
+  /* ---------------- Start ---------------- */
+  function startFirebase() {
+    CFG = readConfig();
+    if (!CFG) { render(true); return; }
+    var code = codeFrom(location.search) || codeFrom(location.hash);
+    if (code) {
+      history.replaceState(null, '', location.pathname + '#/settings');
+      var pend = lsGet(SIGNKEY);
+      if (pend && pend.email) { finishLink(pend.email, code).then(afterSignIn, function (e) { ui.signErr = signErr(e); ui.codeWait = code; render(true); }); }
+      else { ui.codeWait = code; render(true); }
+      return;
+    }
+    if (signedIn()) {
+      var go = role() === 'owner' || role() === 'viewer' ? Promise.resolve(role()) : checkRole();
+      go.then(function (r) { if (r === 'owner' || r === 'viewer') { syncNow(); } render(true); }, function () { render(true); });
+    }
+    render(true);
+  }
+  render();
+  var s = document.createElement('script');
+  s.src = 'js/config.js?v=' + VERSION;
+  s.onload = startFirebase; s.onerror = function () { CFG = null; };
+  document.head.appendChild(s);
+  if ('serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(function () { /* the app works without it */ }); }
+  setInterval(function () { document.getElementById('count').textContent = countText(); }, 600000);
+  window.ROUNDS_APP = { version: VERSION, merge: merge, clean: clean, dayPlan: dayPlan };
+})();

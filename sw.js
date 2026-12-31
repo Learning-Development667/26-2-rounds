@@ -2,7 +2,7 @@
    The cached copy is only used when the network actually fails.
    Nothing is cached ahead of time. Never cache-first.
    Bump VERSION on every release. */
-const VERSION = '1.1.2';
+const VERSION = '2.0.0';
 const CACHE = 'rounds262-v' + VERSION;
 
 self.addEventListener('install', () => {
@@ -21,11 +21,10 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') { return; }
-  /* Only this site's own files, its web fonts and the chart library go through here. Calls to
-     Firebase are left alone, so nothing private is ever copied into the cache. */
+  /* Only this site's own files and its web fonts go through here. Calls to Firebase are left
+     alone, so nothing private is ever copied into the cache. */
   const host = new URL(request.url);
-  const chartLib = host.hostname === 'cdn.jsdelivr.net' && host.pathname.indexOf('/npm/chart.js@') === 0;
-  if (host.origin !== self.location.origin && host.hostname !== 'fonts.googleapis.com' && host.hostname !== 'fonts.gstatic.com' && !chartLib) { return; }
+  if (host.origin !== self.location.origin && host.hostname !== 'fonts.googleapis.com' && host.hostname !== 'fonts.gstatic.com') { return; }
   event.respondWith(
     fetch(request)
       .then((response) => {

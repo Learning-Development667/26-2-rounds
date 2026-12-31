@@ -5,12 +5,10 @@
   "scripts": {
     "serve": "sh kit/serve.sh",
     "stop": "sh kit/stop.sh",
-    "test": "node run-all.js",
-    "test:quick": "node run-all.js --quick"
+    "test": "node run-all.js"
   },
   "devDependencies": {
     "axe-core": "^4.14.1",
-    "chart.js": "4.6.3",
     "firebase-tools": "^13.35.1"
   }
 }

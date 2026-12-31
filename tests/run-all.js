@@ -1,6 +1,5 @@
 /* Runs every suite in order and prints one line each. Start the kit first: sh kit/serve.sh
-   node run-all.js           everything (about 25 minutes)
-   node run-all.js --quick   skips the two slowest (the full accessibility grid and correctness e2)
+   node run-all.js           everything (about two minutes)
    node run-all.js sync      only the suites whose name contains "sync"
    Each suite's full output is saved in tests/.work/logs. */
 const { spawnSync } = require('child_process');
@@ -10,17 +9,7 @@ const K = require('./kit/paths.js');
 const OWNER = 'tNfOFI7l7ERnOxdK9Cs3KFWMOCOf';
 /* [file, extra arguments, 'slow', what the output must contain, what it must not]. Most suites print PASS or ok
    lines and FAIL on a failure; the rest print what they saw, so those carry their own check here. */
-const SUITES = [
-  ['device/fx'], ['device/fx3'], ['device/layout'], ['device/s2a'], ['device/s2b'], ['device/s2c'], ['device/s2d'], ['device/s2e'],
-  ['device/t1', [], '', /^ERRORS \[/m, /TypeError|ReferenceError|SyntaxError/],
-  ['device/t2', [], '', /^ERRORS \[\]$/m],
-  ['device/t4', [], '', /after clear keys/, /errors [1-9]|xss true/],
-  ['stage4/decisions'], ['stage4/stage4'], ['stage4/testday', [], '', /^2026-12-18: Start Line test/m], ['stage4/supporter-fallback'],
-  ['sync/j2a'], ['sync/j2b'], ['sync/j2c'], ['sync/j2d'],
-  ['rules/size-test'], ['rules/rules-test'],
-  ['correctness/unit', [], '', /^0 differ of \d+/m], ['correctness/e1'], ['correctness/e2', [], 'slow'], ['correctness/e3'], ['correctness/e4'], ['correctness/e5'], ['correctness/j2a-cor2'], ['bridge/bridge-test'],
-  ['a11y/axe-screens', [], '', /TOTAL VIOLATIONS 0\b/], ['a11y/axe-grid', [], 'slow', /TOTAL violations 0, pages with sideways scroll 0/]
-];
+const SUITES = [['app/plan'], ['app/screens'], ['app/sync'], ['rules/rules'], ['bridge/bridge-test']];
 const args = process.argv.slice(2), quick = args.includes('--quick'), only = args.filter((a) => !a.startsWith('--'));
 const logs = K.work('logs/');
 /* Most suites expect the rules with the test owner in them; the sync suites swap in their own user and put it back */

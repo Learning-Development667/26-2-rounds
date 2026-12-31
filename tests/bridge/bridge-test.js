@@ -1,14 +1,11 @@
-/* The health bridge (bridge/src/index.js), run in Node against the local Firestore emulator, then the app on 8352
-   signed in as the owner, showing what the bridge saved. Every reading is made up (see hae-sample.js).
+/* The health bridge (bridge/src/index.js), run in Node against the local Firestore emulator. Every reading is made up (see hae-sample.js).
    Needs the test kit running: sh tests/kit/serve.sh */
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { chromium } = require('playwright');
 const L = require('../kit/lib.js');
 const S = require('./hae-sample.js');
 const PID = 'demo-cor2';
 const FS = L.docs(PID);
-const SITE = 'http://localhost:' + (process.env.PORT || '8352') + '/index.html';
 const KEY = 'test-key-not-a-real-one-0123456789';
 const ENV = { HEALTH_KEY: KEY, FIRESTORE_URL: FS, FIRESTORE_TOKEN: 'owner' };
 const D1 = '2027-03-23', D2 = '2027-03-24', D3 = '2027-03-25', DB = '2027-03-26';
@@ -122,35 +119,6 @@ function ok(name, cond, extra) { n++; if (!cond) { fails++; console.log('FAIL', 
   ok('H28 someone else signed in cannot read a health day', res.status === 403, res.status);
   const anon = await fetch(FS + '/private/state/health/' + D1);
   ok('H29 nobody signed out can read a health day', anon.status === 403, anon.status);
-
-  /* ---- the app shows it ---- */
-  const b = await chromium.launch();
-  const ctx = await b.newContext({ viewport: { width: 420, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
-  /* Today is fixed to the first made-up day; timers still run */
-  await ctx.clock.setFixedTime(new Date(D1 + 'T09:00:00'));
-  const auth = await L.storedAuth();
-  await ctx.addInitScript((a) => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.clear(); localStorage.setItem('rounds262.auth', a); } }, auth.json);
-  const p = await ctx.newPage(); p.setDefaultTimeout(8000);
-  const errs = []; p.on('pageerror', (e) => errs.push(e.message));
-  await p.goto(SITE + '#/');
-  await p.waitForSelector('#rp-feel .hl', { timeout: 15000 }).catch(() => {});
-  const card = await p.evaluate(() => { const e = document.querySelector('#rp-feel .hl'); return e ? e.innerText : ''; });
-  ok('H30 the app pulls the day and shows Apple Health under How I feel', /Apple Health/.test(card) && /Sleep\s*7 h 0 m/.test(card) && /Resting heart rate\s*58 bpm/.test(card) && /Pushes\s*850/.test(card), card.slice(0, 300));
-  ok('H31 the workout with its heart rate and a line', /Boxing/.test(card) && /average 136, highest 154 bpm/.test(card) && (await p.locator('#rp-feel .hl svg.hr-line').count()) >= 1);
-  ok('H32 shown as recorded: no judging words', !/(good|bad|poor|great|normal|abnormal|healthy|warning|too high|too low)/i.test(card), card);
-  await p.click('[data-act="health-all"]');
-  const all = await p.evaluate(() => document.querySelector('#rp-feel .hl-all') ? document.querySelector('#rp-feel .hl-all').innerText : '');
-  ok('H33 All readings lists every reading', /Blood oxygen/.test(all) && /Heart rate variability/.test(all) && /Steps\s*4250/.test(all), all.slice(0, 300));
-  ok('H34 focus stays on the button', await p.evaluate(() => document.activeElement && document.activeElement.dataset.act === 'health-all'));
-  await p.click('[data-act="focus"][data-iso="' + D2 + '"]');
-  const card2 = await p.evaluate(() => { const e = document.querySelector('#rp-feel .hl'); return e ? e.innerText : ''; });
-  ok('H35 choosing another day shows that day\'s readings', /Tue 23 Mar|Wed 24 Mar/.test(card2) && /Boxing/.test(card2), card2.slice(0, 120));
-  const cache = await p.evaluate(() => JSON.parse(localStorage.getItem('rounds262.health') || 'null'));
-  ok('H36 kept on the phone for offline use', cache && cache.days[D1] && cache.days[D2] && cache.at > 0);
-  await p.goto(SITE + '#/supporters'); await p.waitForTimeout(1500);
-  ok('H37 the supporter page shows none of it', !/Apple Health|Resting heart rate|Boxing/.test(await p.evaluate(() => document.querySelector('main').innerText)));
-  ok('H38 no page errors', errs.length === 0, errs);
-  await b.close();
 
   console.log('\n' + (n - fails) + ' of ' + n + ' passed');
   process.exit(fails ? 1 : 0);

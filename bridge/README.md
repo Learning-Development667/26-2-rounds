@@ -2,8 +2,7 @@
 
 A small Cloudflare Worker on the free plan. The Health Auto Export app on Mark's iPhone sends his Apple Health
 readings here, and the bridge saves them in his private area of the app's Firebase project, one document a day:
-`private/state/health/{YYYY-MM-DD}`. The app fetches the day summaries when it syncs and shows them under
-How I feel. Nothing is public, nothing is interpreted, and nothing is ever on the supporter page.
+`private/state/health/{YYYY-MM-DD}`. The app reads the day summaries. Nothing is public and nothing is interpreted.
 
 ## What it keeps
 

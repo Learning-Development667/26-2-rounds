@@ -1,7 +1,7 @@
 {
   "name": "26.2 Rounds",
   "short_name": "26.2 Rounds",
-  "description": "Mark Brown's training diary for the Manchester Marathon, in aid of Pancreatic Cancer UK.",
+  "description": "Mark Brown's training app for the Manchester Marathon, in aid of Pancreatic Cancer UK.",
   "lang": "en-GB",
   "start_url": "./",
   "scope": "./",
