@@ -84,6 +84,18 @@ const cloud = async () => { const r = await fetch(L.docs('demo-rounds') + '/priv
   await v.click('[data-act="sync"]', { timeout: 1500 }).catch(() => 0);
   await v.waitForTimeout(1500); await v.go('#/today');
   ok('Y13 once removed she sees nothing, even what was on her phone', !/Done, 25 minutes|75 bpm/.test(await v.text()) && !(await v.evaluate(() => localStorage.getItem('rounds262.health') || '')).includes('2027'), (await v.text()).slice(0, 300));
+  /* A weak signal: the settings file does not arrive the first time */
+  const g = await phone(b, { day: '2026-12-31' }); let block = true;
+  await g.route(/js\/config\.js/, (r) => (block ? r.abort() : r.continue()));
+  await g.goto(EMU + '#/settings'); await g.waitForSelector('text=Not connected yet');
+  ok('Y13c with no signal it says so, rather than leaving out sign-in', await g.locator('[data-act="connect"]').count() === 1 && await g.locator('#em').count() === 0);
+  await g.go('#/progress'); ok('Y13d and the level charts do not name a day still to come', /Start: level 1/.test(await g.text()) && !/5 Jan/.test(await g.text()));
+  await g.go('#/settings'); block = false; await g.click('[data-act="connect"]').catch(() => 0); await g.waitForSelector('#em', { timeout: 7000 });
+  ok('Y13e it connects as soon as there is one', true);
+  block = true; await g.reload(); await g.waitForTimeout(500);
+  ok('Y13f and after that a weak signal no longer matters', await g.locator('#em').count() === 1);
+  const k = await phone(b, { day: '2027-01-08' }); let drop = 1; await k.route(/js\/config\.js/, (r) => (drop-- > 0 ? r.abort() : r.continue()));
+  await k.goto(EMU + '#/settings'); await k.waitForSelector('#em', { timeout: 7500 }); ok('Y13g it tries again by itself', true);
   /* New accounts switched off in Firebase */
   const n = await phone(b, { day: '2027-01-08' });
   await n.route(/sendOobCode/, (r) => r.fulfill({ status: 400, contentType: 'application/json', body: '{"error":{"code":400,"message":"ADMIN_ONLY_OPERATION"}}' }));

@@ -4,7 +4,7 @@
    The plan comes from content/programme.js. Nothing here interprets health data. */
 (function () {
   'use strict';
-  var VERSION = '2.2.1';
+  var VERSION = '2.2.2';
   var P = window.PROGRAMME;
   var KEY = 'rounds262';
   var DKEY = KEY + '.v2', AUTHKEY = KEY + '.auth', SIGNKEY = KEY + '.signin';
@@ -170,8 +170,8 @@
 
   /* ---------------- Firebase (only when js/config.js is there) ---------------- */
   var CFG = null;
-  function readConfig() {
-    var c = window.ROUNDS_CONFIG, f = c && typeof c === 'object' ? c.firebase : null;
+  function readConfig(c) {
+    var f = c && typeof c === 'object' ? c.firebase : null;
     if (!f || typeof f !== 'object') { return null; }
     var key = typeof f.apiKey === 'string' ? f.apiKey.trim() : '', pid = typeof f.projectId === 'string' ? f.projectId.trim() : '';
     if (!/^[A-Za-z0-9_-]{20,80}$/.test(key) || !/^[a-z][a-z0-9-]{3,40}$/.test(pid)) { return null; }
@@ -880,7 +880,7 @@
       hist.forEach(function (x) { if (x.track === k) { pts.push({ iso: x.iso < P.start ? P.start : x.iso, v: +x.to || 1 }); } });
       pts.push({ iso: end, v: level(k) });
       var n = Math.max(1, diff(P.start, end));
-      return window.ROUNDS_CHART({ id: 'lv-' + k, title: P.tracks[k].name, type: 'line', step: true, plain: true, fixed: [1, 5, 10], h: 100, w: half, pts: pts.map(function (p) { return { x: Math.min(1, diff(P.start, p.iso) / n), v: p.v, name: shortDate(p.iso), text: 'level ' + p.v }; }) });
+      return window.ROUNDS_CHART({ id: 'lv-' + k, title: P.tracks[k].name, type: 'line', step: true, plain: true, fixed: [1, 5, 10], h: 100, w: half, pts: pts.map(function (p) { return { x: Math.min(1, diff(P.start, p.iso) / n), v: p.v, name: p.iso > t ? 'Start' : shortDate(p.iso), text: 'level ' + p.v }; }) });
     }).join('') + '</div>' + (hist.length ? '<details class="nums"><summary>Every level change</summary><ul class="plain">' + hist.slice().reverse().map(function (x) { return '<li>' + esc(shortDate(x.iso) + ': ' + P.tracks[x.track].name + ' from ' + (+x.from) + ' to ' + (+x.to)) + '</li>'; }).join('') + '</ul></details>' : '') + '</section>';
 
     /* Fitness tests, with the change since the baseline */
@@ -909,7 +909,7 @@
       overTime({ id: 'sleep', title: 'Sleep', type: 'bar', zero: true, unit: 'Time asleep' }, days.filter(function (d) { var s = HEALTH.days[d].sleep; return s && s.asleep > 0; }).map(function (d) { var a = Math.round(HEALTH.days[d].sleep.asleep); return { iso: d, v: n1(a / 60), text: hMins(a) }; }), first, t),
       overTime({ id: 'hrv', title: 'Heart rate variability', type: 'line', whole: true, unit: 'Milliseconds' }, say2(metric('heart_rate_variability', function (m) { return m.avg; }), ' ms, average'), first, t)
     ].filter(Boolean);
-    h += vit.length ? vit.map(function (c) { return card(c); }).join('') : card('', 'Apple Health', signedIn() ? 'No readings yet. They show here once Health Auto Export has sent some.' : 'Sign in, in Settings, to see your readings here.');
+    h += vit.length ? vit.map(function (c) { return card(c); }).join('') : card('', 'Apple Health', signedIn() ? 'No readings yet. They show here once Health Auto Export has sent some.' : CFG ? 'Sign in, in Settings, to see your readings here.' : 'Not connected yet. Your readings show here once the app has a signal and you are signed in.');
     var br = all.filter(function (e) { return typeof e.br === 'number'; }).map(function (e) { return { iso: e.iso, v: e.br, text: e.br + ' out of 10, ' + sessionName(e.sid).split(':')[0] }; });
     if (br.length) { h += card(overTime({ id: 'br', title: 'Breathlessness after sessions', type: 'line', fixed: [0, 5, 10], unit: 'Out of 10' }, br)); }
     return h;
@@ -920,7 +920,7 @@
     var h = '<h2 tabindex="-1" id="page-h">Settings</h2>' + noteHtml();
     h += '<section class="card"><h3>Sign-in and sync</h3>';
     if (!CFG) {
-      h += '<p>Everything is saved on this device.</p>';
+      h += '<p><strong>Not connected yet.</strong> The app needs a signal for a moment before you can sign in. It keeps trying by itself.</p><p class="meta">Anything you log is safe on this device and will sync later.</p><button class="btn quiet" data-act="connect">Try again</button>';
     } else if (!signedIn()) {
       h += '<p>Everything is saved on this device. Sign in to keep Mark\'s phone, his Mac and his coach in step.</p>' + signInForm();
     } else {
@@ -1065,6 +1065,7 @@
     approve: function (b) { accessChange(b.dataset.uid, 'approve'); },
     decline: function (b) { accessChange(b.dataset.uid, 'decline'); },
     revoke: function (b) { accessChange(b.dataset.uid, 'revoke'); },
+    connect: function () { say('Trying again.'); loadConfig(); },
     'sum-save': function (b) { makeSummary(b.form, false); },
     export: function () {
       var blob = new Blob([JSON.stringify({ app: '26.2 Rounds', version: VERSION, saved: new Date().toISOString(), data: D }, null, 1)], { type: 'application/json' });
@@ -1204,8 +1205,6 @@
 
   /* ---------------- Start ---------------- */
   function startFirebase() {
-    CFG = readConfig();
-    if (!CFG) { render(true); return; }
     var code = codeFrom(location.search) || codeFrom(location.hash);
     if (code) {
       history.replaceState(null, '', location.pathname + '#/settings');
@@ -1216,15 +1215,44 @@
     }
     if (signedIn()) {
       var go = inSync() ? Promise.resolve(role()) : checkRole();
-      go.then(function (r) { if (r === 'owner' || r === 'coach') { syncNow(); } render(true); }, function () { render(true); });
+      go.then(function (r) { if (r === 'owner' || r === 'coach') { syncNow(); } softRender(); }, softRender);
     }
-    render(true);
+    softRender();
+  }
+  /* The Firebase settings come from js/config.js. On a weak signal that small file can fail to arrive, so the app keeps
+     asking until it does, and remembers the last good copy so it is needed only once on each device. */
+  var CFGKEY = KEY + '.cfg', cfgTries = 0, cfgWait = null, cfgDone = false, cfgBusy = false;
+  function useConfig(c) {
+    var n = readConfig(c), first = !CFG;
+    if (!n) { return false; }
+    CFG = n;
+    if (first) { startFirebase(); }
+    return true;
+  }
+  function loadConfig() {
+    if (cfgDone || cfgBusy) { return; }
+    clearTimeout(cfgWait); cfgBusy = true; cfgTries++;
+    var s = document.createElement('script'), over = false, slow;
+    var fail = function () {
+      if (over) { return; }
+      over = true; clearTimeout(slow); cfgBusy = false;
+      cfgWait = setTimeout(loadConfig, cfgTries < 4 ? 4000 : 30000);
+      if (!CFG && route().name !== 'today') { softRender(); }
+    };
+    s.src = 'js/config.js?v=' + VERSION + (cfgTries > 1 ? '&try=' + cfgTries : '');
+    s.onerror = fail;
+    s.onload = function () {
+      if (cfgDone) { return; }
+      if (useConfig(window.ROUNDS_CONFIG)) { over = true; clearTimeout(slow); clearTimeout(cfgWait); cfgBusy = false; cfgDone = true; lsSet(CFGKEY, window.ROUNDS_CONFIG); } else { fail(); }
+    };
+    slow = setTimeout(fail, 15000);
+    document.head.appendChild(s);
   }
   render();
-  var s = document.createElement('script');
-  s.src = 'js/config.js?v=' + VERSION;
-  s.onload = startFirebase; s.onerror = function () { CFG = null; };
-  document.head.appendChild(s);
+  useConfig(lsGet(CFGKEY));
+  loadConfig();
+  window.addEventListener('online', loadConfig);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { loadConfig(); } });
   if ('serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(function () { /* the app works without it */ }); }
   setInterval(function () { document.getElementById('count').textContent = countText(); }, 600000);
   window.ROUNDS_APP = { version: VERSION, merge: merge, clean: clean, dayPlan: dayPlan };

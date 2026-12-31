@@ -75,7 +75,7 @@ const { chromium, BARE, ok, end, phone, madeUpHealth } = require('./h.js');
   ok('S33 every chart has its numbers in a table', await p.locator('.chart:not(.mini)').count() === await p.locator('.chart:not(.mini) .nums table').count());
   await p.locator('[data-chart="weeks"] svg').scrollIntoViewIfNeeded(); const box = await p.locator('[data-chart="weeks"] svg').boundingBox(); await p.mouse.move(box.x + 50, box.y + 60);
   ok('S34 pointing at a chart reads out that week', /^Week 1: \d+ minutes$/.test(await p.locator('[data-chart="weeks"] .readout').innerText()), await p.locator('[data-chart="weeks"] .readout').innerText());
-  ok('S35 no health readings are made up when there are none', /Sign in, in Settings, to see your readings here/.test(await p.text()));
+  ok('S35 no health readings are made up when there are none', /Your readings show here once/.test(await p.text()));
 
   /* Layout and accessibility at phone, Duo and Mac sizes */
   const axe = fs.readFileSync(K.AXE, 'utf8');
