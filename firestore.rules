@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// 26.2 Rounds: Firestore security rules (version 2).
+// 26.2 Rounds: Firestore security rules (version 3).
 //
 // How to use this file: copy all of it into the Firebase console
 // (Firestore Database, then the Rules tab). Find the one line marked
@@ -13,7 +13,7 @@ rules_version = '2';
 // or write anything.
 //
 // What the rules do:
-//   private/...   Mark can read and write. People Mark has approved can read.
+//   private/...   Mark can read and write. The coach he has approved can read, and can add to the training log.
 //   access/...    The list of approved people. Only Mark can change it.
 //   requests/...  Someone signed in can ask, once, to be approved. Only Mark sees the list.
 //   anything else Closed to everyone, including the old supporter pages.
@@ -32,14 +32,24 @@ service cloud.firestore {
     }
 
     // Approved by Mark: there is an access record under this person's user ID
-    function isViewer() {
+    function isCoach() {
       return request.auth != null
         && exists(/databases/$(database)/documents/access/$(request.auth.uid));
     }
 
     match /private/{document=**} {
-      allow read: if isOwner() || isViewer();
+      allow read: if isOwner() || isCoach();
       allow write: if isOwner();
+    }
+
+    // The training log: the coach can log too, but can never delete it
+    match /private/training {
+      allow create, update: if isCoach()
+        && request.resource.data.keys().hasOnly(['data', 'at'])
+        && request.resource.data.keys().hasAll(['data', 'at'])
+        && request.resource.data.data is string
+        && request.resource.data.data.size() < 900000
+        && request.resource.data.at is int;
     }
 
     match /access/{uid} {

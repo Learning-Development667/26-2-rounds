@@ -1,6 +1,6 @@
 /* The app on one device with no sign-in: every screen, logging, levels, the test, layout and accessibility. */
 const fs = require('fs'), K = require('../kit/paths.js');
-const { chromium, BARE, ok, end, phone } = require('./h.js');
+const { chromium, BARE, ok, end, phone, madeUpHealth } = require('./h.js');
 (async () => {
   const b = await chromium.launch();
   let p = await phone(b, { day: '2026-12-31' });
@@ -32,7 +32,7 @@ const { chromium, BARE, ok, end, phone } = require('./h.js');
   ok('S12 one tap logs it', d.log['2027-01-08|strengthB'].st === 'done' && d.log['2027-01-08|strengthB'].min === 25 && d.log['2027-01-08|strengthB'].lv === 1);
   await p.click('[data-act="feel"][data-feel="hard"]');
   ok('S13 too hard at level 1 has nowhere lower to go', await p.locator('.suggest').count() === 0);
-  await p.selectOption('select[data-act="breath"]', '3'); await p.fill('textarea', '<img src=x onerror=window.x=1>'); await p.click('[data-act="note"]');
+  await p.selectOption('select[data-act="breath"]', '3'); await p.fill('textarea', '<img src=x onerror=window.x=1>'); await p.waitForTimeout(900);
   d = await p.data(); ok('S14 breathlessness and note saved, and typed code is only text', d.log['2027-01-08|strengthB'].br === 3 && !(await p.evaluate(() => window.x)));
   await p.click('[data-act="adjust"]'); await p.fill('#kg-oneArmRow', '5'); await p.fill('#rd', '1'); await p.click('form.adjust button[type=submit]');
   d = await p.data(); ok('S15 what was different is saved', d.log['2027-01-08|strengthB'].ex.oneArmRow.kg === 5 && d.log['2027-01-08|strengthB'].roundsDone === 1 && d.log['2027-01-08|strengthB'].br === 3);
@@ -69,13 +69,21 @@ const { chromium, BARE, ok, end, phone } = require('./h.js');
   ok('S31 no page errors', !p.errs.length, p.errs);
   const store = await p.evaluate(() => localStorage.getItem('rounds262.v2'));
 
+  /* Charts */
+  await p.go('#/progress');
+  ok('S32 charts for weeks, punches, strength and each level', await p.locator('[data-chart="weeks"] .bar').count() >= 2 && await p.locator('[data-chart="bag"] svg').count() === 1 && await p.locator('[data-chart="strength"] svg').count() === 1 && await p.locator('.mini svg').count() === 4);
+  ok('S33 every chart has its numbers in a table', await p.locator('.chart:not(.mini)').count() === await p.locator('.chart:not(.mini) .nums table').count());
+  const box = await p.locator('[data-chart="weeks"] svg').boundingBox(); await p.mouse.move(box.x + 50, box.y + 60);
+  ok('S34 pointing at a chart reads out that week', /^Week 1: \d+ minutes$/.test(await p.locator('[data-chart="weeks"] .readout').innerText()), await p.locator('[data-chart="weeks"] .readout').innerText());
+  ok('S35 no health readings are made up when there are none', /Sign in, in Settings, to see your readings here/.test(await p.text()));
+
   /* Layout and accessibility at phone, Duo and Mac sizes */
   const axe = fs.readFileSync(K.AXE, 'utf8');
   const shots = K.work('shots/');
   let viol = [], small = [], wide = [];
   for (const [w, h] of [[320, 700], [420, 900], [740, 900], [1440, 900]]) {
     p = await phone(b, { w, h, day: '2027-01-16' });
-    await p.goto(BARE); await p.evaluate((s) => localStorage.setItem('rounds262.v2', s), store); await p.reload();
+    await p.goto(BARE); await p.evaluate(([s, h]) => { localStorage.setItem('rounds262.v2', s); localStorage.setItem('rounds262.health', h); }, [store, JSON.stringify(madeUpHealth('2027-01-16'))]); await p.reload();
     for (const [name, hash] of [['today', '#/today'], ['strength', '#/day/2027-01-15'], ['test', '#/day/2027-01-04'], ['walk', '#/day/2027-01-10'], ['plan', '#/plan'], ['progress', '#/progress'], ['settings', '#/settings']]) {
       await p.go(hash);
       if (name === 'strength') { await p.click('[data-act="adjust"]'); }
@@ -83,14 +91,16 @@ const { chromium, BARE, ok, end, phone } = require('./h.js');
       const r = await p.evaluate(() => axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }));
       r.violations.forEach((v) => viol.push([w, name, v.id, v.nodes[0].html.slice(0, 120)]));
       const m = await p.evaluate(() => ({ over: document.documentElement.scrollWidth > innerWidth, small: [...document.querySelectorAll('button, a.btn, .tabs a, .days a, summary, input:not([type=radio]), select, header a')].filter((e) => { const q = e.getBoundingClientRect(); return q.width && (q.height < 47.5 || q.width < 44); }).map((e) => e.outerHTML.slice(0, 80)) }));
+      if (w === 420 && name === 'today') { ok('S36 vitals and the watch workout show on the day', /Vitals/.test(await p.text()) && /Boxing/.test(await p.text()) && /highest 121 bpm/.test(await p.text())); }
+      if (w === 420 && name === 'progress') { ok('S36b five vitals charts', await p.locator('[data-chart="rhr"], [data-chart="ox"], [data-chart="resp"], [data-chart="sleep"], [data-chart="hrv"]').count() === 5); }
       if (m.over) { wide.push([w, name]); }
       small.push(...m.small.map((s) => [w, name, s]));
       await p.screenshot({ path: shots + w + '-' + name + '.png', fullPage: name !== 'plan' });
     }
     await p.context().close();
   }
-  ok('S32 no accessibility failures (axe, WCAG 2.2 AA) on 7 screens at 4 sizes', !viol.length, viol);
-  ok('S33 nothing scrolls sideways', !wide.length, wide);
-  ok('S34 everything you tap is at least 48 px high', !small.length, small.slice(0, 6));
+  ok('S37 no accessibility failures (axe, WCAG 2.2 AA) on 7 screens at 4 sizes', !viol.length, viol);
+  ok('S38 nothing scrolls sideways', !wide.length, wide);
+  ok('S39 everything you tap is at least 48 px high', !small.length, small.slice(0, 6));
   await b.close(); end();
 })().catch((e) => { console.log('CRASH', e); process.exit(1); });

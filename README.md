@@ -4,15 +4,15 @@ Mark Brown's training app for the adidas Manchester Marathon on 18 April 2027. S
 
 Live app: https://learning-development667.github.io/26-2-rounds/
 
-Version 2 is a rebuild: one training plan, one person training, and one approved person who can look. The last version of the old app is v1.1.2, commit `719a541`, with all its tests.
+Version 2 is a rebuild: one training plan, one person training, and his coach. The last version of the old app is v1.1.2, commit `719a541`, with all its tests.
 
 ## How it is built
 
 - Plain HTML, CSS and JavaScript with no libraries, served by GitHub Pages from the `main` branch.
 - `content/programme.js` holds the plan: the 15 weeks, every exercise, warm-up, stretch and level.
-- `js/app.js` holds the app. Styles are in `index.html`.
+- `js/app.js` holds the app and `js/charts.js` draws the charts. Styles are in `index.html`.
 - Everything is saved on the device first. Signed in, it also syncs to one private Firebase document, `private/training`.
-- `firestore.rules` holds the Firebase rules. Only the owner can write. People he has approved in Settings can read. Everything else is closed.
+- `firestore.rules` holds the Firebase rules. Only the owner can write. The coach he has approved in Settings can read everything and add to the training log. Everything else is closed.
 
 ## Levels
 
@@ -20,7 +20,7 @@ Punch bag, walks and the two strength sessions each have ten levels. The app may
 
 ## Apple Health
 
-Health Auto Export on Mark's iPhone sends his readings to a small Cloudflare Worker in `bridge/`, which saves them in his private Firebase space. See `bridge/README.md`.
+Health Auto Export on Mark's iPhone sends his readings to a small Cloudflare Worker in `bridge/`, which saves them in his private Firebase space. The app shows them as recorded and never interprets them. See `bridge/README.md`.
 
 ## js/config.js
 

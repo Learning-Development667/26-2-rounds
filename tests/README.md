@@ -5,8 +5,8 @@ These drive the real app in a headless browser, against local copies of the site
 | Suite | What it covers |
 | --- | --- |
 | `app/plan` | The 15 weeks, every session at every level, and that no level is a big jump |
-| `app/screens` | Every screen on one device, logging, levels, the fitness test, layout at four widths, accessibility (axe, WCAG 2.2 AA) and touch sizes |
-| `app/sync` | Two devices kept in step, offline, removed logs, and a viewer asking, being approved, looking and being removed |
+| `app/screens` | Every screen on one device, logging, levels, the fitness test, charts, layout at four widths, accessibility (axe, WCAG 2.2 AA) and touch sizes |
+| `app/sync` | Two devices kept in step, offline, removed logs, health readings, and the coach asking, being approved, logging and being removed |
 | `rules/rules` | The Firebase rules |
 | `bridge/bridge-test` | The Apple Health bridge, with made-up readings |
 

@@ -1,4 +1,4 @@
-/* The Firestore rules: Mark writes, people he has approved read, everyone else gets nothing. */
+/* The Firestore rules: Mark writes, the coach he has approved reads and logs, everyone else gets nothing. */
 const L = require('../kit/lib.js');
 const PID = 'demo-rounds', FS = L.docs(PID);
 let bad = 0, n = 0;
@@ -23,10 +23,12 @@ const S = (v) => ({ stringValue: v }), I = (v) => ({ integerValue: String(v) });
   ok('R11 only the owner lists requests', await list('requests', mark) === 200 && await list('requests', sh) === 403 && await list('requests', null) === 403);
   ok('R12 the owner approves', await go('PATCH', 'access/' + sh.uid, mark, { email: S('viewer@example.com'), at: I(1) }) === 200);
   ok('R13 approved can read training and health', await go('GET', 'private/training', sh) === 200 && await go('GET', 'private/state/health/2027-01-04', sh) === 404);
-  ok('R14 approved still cannot write', await go('PATCH', 'private/training', sh, { data: S('x') }) === 403 && await go('DELETE', 'private/training', sh) === 403);
+  ok('R14 approved can log', await go('PATCH', 'private/training', sh, { data: S('{}'), at: I(2) }) === 200);
+  ok('R14b but not delete the log or save anything else in it', await go('DELETE', 'private/training', sh) === 403 && await go('PATCH', 'private/training', sh, { data: S('x') }) === 403 && await go('PATCH', 'private/training', sh, { data: S('x'), at: I(2), more: S('x') }) === 403);
+  ok('R14c nor touch the health readings or anything else private', await go('PATCH', 'private/state/health/2027-01-04', sh, { at: I(1) }) === 403 && await go('PATCH', 'private/state', sh, { at: I(1) }) === 403);
   ok('R15 approved cannot see or change the access list', await list('access', sh) === 403 && await go('PATCH', 'access/' + x.uid, sh, { at: I(1) }) === 403);
   ok('R16 someone else is still shut out', await go('GET', 'private/training', x) === 403);
-  ok('R17 removed means shut out again', await go('DELETE', 'access/' + sh.uid, mark) === 200 && await go('GET', 'private/training', sh) === 403);
+  ok('R17 removed means shut out again', await go('DELETE', 'access/' + sh.uid, mark) === 200 && await go('GET', 'private/training', sh) === 403 && await go('PATCH', 'private/training', sh, { data: S('{}'), at: I(3) }) === 403);
   ok('R18 the old public pages are closed', await go('GET', 'public_progress/now', null) === 403 && await list('comments', null) === 403 && await list('public_updates', x) === 403);
   await L.clear(PID);
   console.log('\n' + (n - bad) + ' of ' + n + ' passed'); process.exit(bad ? 1 : 0);
