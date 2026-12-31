@@ -4,7 +4,7 @@
    The plan comes from content/programme.js. Nothing here interprets health data. */
 (function () {
   'use strict';
-  var VERSION = '2.1.0';
+  var VERSION = '2.1.1';
   var P = window.PROGRAMME;
   var KEY = 'rounds262';
   var DKEY = KEY + '.v2', AUTHKEY = KEY + '.auth', SIGNKEY = KEY + '.signin';
@@ -318,7 +318,8 @@
     if (c === 'INVALID_EMAIL' || c === 'MISSING_EMAIL') { return 'That email address does not look right, or it is not the one the link was sent to.'; }
     if (c === 'INVALID_OOB_CODE' || c === 'EXPIRED_OOB_CODE') { return 'That link has been used already or is too old. Send yourself a new one.'; }
     if (c === 'QUOTA_EXCEEDED' || c === 'TOO_MANY_ATTEMPTS_TRY_LATER' || e && e.status === 429) { return 'Firebase only sends a few sign-in emails a day. Try again tomorrow.'; }
-    return 'That did not work. Try again in a minute.';
+    if (c === 'ADMIN_ONLY_OPERATION' || c === 'OPERATION_NOT_ALLOWED') { return 'New sign-ins are switched off at the moment. Ask Mark to turn on sign-up in Firebase, then try again.'; }
+    return 'That did not work. Try again in a minute.' + (c ? ' (' + c + ')' : '');
   }
 
   /* ---------------- Sync: one private document, merged both ways ---------------- */

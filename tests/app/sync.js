@@ -81,6 +81,11 @@ const cloud = async () => { const r = await fetch(L.docs('demo-rounds') + '/priv
   if (await v.locator('[data-act="sync"]').count()) { await v.click('[data-act="sync"]'); }
   await v.waitForTimeout(1500); await v.go('#/today');
   ok('Y13 once removed she sees nothing, even what was on her phone', !/Done, 25 minutes|75 bpm/.test(await v.text()) && !(await v.evaluate(() => localStorage.getItem('rounds262.health') || '')).includes('2027'), (await v.text()).slice(0, 300));
+  /* New accounts switched off in Firebase */
+  const n = await phone(b, { day: '2027-01-08' });
+  await n.route(/sendOobCode/, (r) => r.fulfill({ status: 400, contentType: 'application/json', body: '{"error":{"code":400,"message":"ADMIN_ONLY_OPERATION"}}' }));
+  await n.goto(EMU + '#/settings'); await n.fill('#em', 'new@example.com'); await n.click('[data-form="signin"] button'); await n.waitForTimeout(500);
+  ok('Y13b says when new sign-ins are switched off', /New sign-ins are switched off/.test(await n.text()), await n.text());
   ok('Y14 no page errors', ![a, m, v].some((x) => x.errs.length), [a.errs, m.errs, v.errs]);
   await b.close(); end();
 })().catch((e) => { console.log('CRASH', e); process.exit(1); });
